@@ -1,5 +1,6 @@
 import pandas as pd
 import logging
+import os
 from datetime import datetime
 from azure.data.tables import TableClient
 from azure.core.exceptions import HttpResponseError
@@ -12,7 +13,7 @@ logging.getLogger('azure').setLevel(logging.WARNING)
 logging.getLogger('urllib3').setLevel(logging.WARNING)
 
 # --- CONFIGURAZIONI AZURE ---
-CONNECTION_STRING = "secret"
+CONNECTION_STRING_ENV = "AZURE_STORAGE_CONNECTION_STRING"
 TABLE_NAME = "pagopadweuafmsaissuerrangetable"
 EXCEL_FILE_PATH = "input_file.xlsx"
 
@@ -46,9 +47,14 @@ def backup_table_to_csv(table_client):
         return False
 
 def process_and_insert_data():
+    connection_string = os.environ.get(CONNECTION_STRING_ENV)
+    if not connection_string:
+        logging.error(f"La variabile d'ambiente {CONNECTION_STRING_ENV} non è impostata.")
+        return
+
     # 1. Inizializza il TableClient
     try:
-        table_client = TableClient.from_connection_string(conn_str=CONNECTION_STRING, table_name=TABLE_NAME)
+        table_client = TableClient.from_connection_string(conn_str=connection_string, table_name=TABLE_NAME)
     except Exception as e:
         logging.error(f"Errore durante la connessione ad Azure Table Storage: {e}")
         return
