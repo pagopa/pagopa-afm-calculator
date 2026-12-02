@@ -14,15 +14,20 @@ logging.getLogger("azure").setLevel(logging.WARNING)
 logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 CONNECTION_STRING_ENV = "AZURE_STORAGE_CONNECTION_STRING"
-TABLE_NAME = "pagopauweuafmsaissuerrangetable"
+TABLE_NAMES = {
+    "DEV": "pagopadweuafmsaissuerrangetable",
+    "UAT": "pagopauweuafmsaissuerrangetable",
+    "PROD": "pagopapweuafmsaissuerrangetable",
+}
+DEFAULT_ENV = "UAT"
 DEFAULT_CSV_PATH = Path(__file__).with_name("bin_to_migrate.csv")
 REQUIRED_COLUMNS = ("BIN", "ABI_FROM", "ABI_TO")
 
 
-def backup_table_to_csv(table_client):
+def backup_table_to_csv(table_client, table_name):
     """Esporta tutte le entità della tabella prima di qualsiasi modifica."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_file_path = f"backup_{TABLE_NAME}_{timestamp}.csv"
+    backup_file_path = f"backup_{table_name}_{timestamp}.csv"
     logging.info("Inizio creazione del backup locale della tabella...")
 
     try:
@@ -258,7 +263,16 @@ def main():
         default=str(DEFAULT_CSV_PATH),
         help="CSV con le colonne BIN;ABI_FROM;ABI_TO (default: bin_to_migrate.csv)",
     )
+    parser.add_argument(
+        "--env",
+        type=str.upper,
+        choices=TABLE_NAMES,
+        default=DEFAULT_ENV,
+        help="Ambiente target: DEV, UAT o PROD, case-insensitive (default: UAT)",
+    )
     args = parser.parse_args()
+    table_name = TABLE_NAMES[args.env]
+    logging.info("Ambiente: %s - Tabella: %s", args.env, table_name)
 
     connection_string = os.environ.get(CONNECTION_STRING_ENV)
     if not connection_string:
@@ -268,13 +282,13 @@ def main():
     try:
         table_client = TableClient.from_connection_string(
             conn_str=connection_string,
-            table_name=TABLE_NAME,
+            table_name=table_name,
         )
     except Exception as error:
         logging.error("Errore durante la connessione ad Azure Table Storage: %s", error)
         return 1
 
-    if not backup_table_to_csv(table_client):
+    if not backup_table_to_csv(table_client, table_name):
         logging.error("Processo interrotto: impossibile procedere senza un backup valido.")
         return 1
 

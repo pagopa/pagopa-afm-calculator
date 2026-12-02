@@ -94,6 +94,23 @@ Per specificare un altro CSV:
 python3 migrate_bin.py /percorso/al/file.csv
 ```
 
+L'ambiente target si seleziona con `--env` (valori `DEV`, `UAT`, `PROD`,
+maiuscole o minuscole). Se omesso, viene usato `UAT`:
+
+| Ambiente | Tabella                           |
+|----------|-----------------------------------|
+| `DEV`    | `pagopadweuafmsaissuerrangetable` |
+| `UAT`    | `pagopauweuafmsaissuerrangetable` |
+| `PROD`   | `pagopapweuafmsaissuerrangetable` |
+
+```bash
+python3 migrate_bin.py --env prod
+python3 migrate_bin.py /percorso/al/file.csv --env DEV
+```
+
+La connection string in `AZURE_STORAGE_CONNECTION_STRING` deve riferirsi allo
+storage account dello stesso ambiente.
+
 Al termine viene stampato un report con le entità aggiornate, i BIN non
 trovati, le discrepanze `ABI_FROM`, le chiavi ambigue, le anomalie di range
 (compresi i record aggiuntivi che contengono il BIN) e gli errori riscontrati.
