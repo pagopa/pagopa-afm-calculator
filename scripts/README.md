@@ -45,18 +45,39 @@ eseguito lo script.
 
 ## Aggiungere BIN: `add_bin.py`
 
-Preparare un file Excel chiamato `input_file.xlsx` nella directory corrente
-con le colonne `BIN`, `ABI`, `CIRCUIT`, `HIGH_RANGE`, `LOW_RANGE` e
-`PRODUCT_CATEGORY`. Lo script legge tutti i valori come stringhe, applica il
-padding dei range fino a 19 caratteri e non inserisce un BIN già incluso in un
-range esistente. Per `PRODUCT_CATEGORY` conserva il testo prima di un eventuale
-trattino.
+Preparare un file Excel con le colonne `BIN`, `ABI`, `CIRCUIT`, `HIGH_RANGE`,
+`LOW_RANGE` e `PRODUCT_CATEGORY`. Lo script legge tutti i valori come stringhe,
+applica il padding dei range fino a 19 caratteri e non inserisce un BIN già
+incluso in un range esistente. Per `PRODUCT_CATEGORY` conserva il testo prima
+di un eventuale trattino.
+
+Parametri opzionali:
+
+| Parametro        | Descrizione                                                  | Default                           |
+|------------------|--------------------------------------------------------------|-----------------------------------|
+| `--excel-file`   | Percorso del file Excel di input                             | `input_file.xlsx`                 |
+| `--table-name`   | Nome della tabella Azure Table Storage                       | `pagopauweuafmsaissuerrangetable` |
+| `--update`       | Modalità sostituzione (vedi sotto)                           | disattivo                         |
 
 Eseguire dalla directory `scripts/`:
 
 ```bash
 cd scripts
 python3 add_bin.py
+python3 add_bin.py --excel-file /percorso/al/file.xlsx --table-name pagopadweuafmsaissuerrangetable
+```
+
+### Modalità `--update`
+
+Senza `--update` lo script aggiunge soltanto i BIN non ancora presenti. Con
+`--update` si sostituiscono i dati degli ABI presenti nel file: dopo il backup e
+la lettura dell'Excel, lo script calcola gli ABI distinti della colonna `ABI` ed
+elimina dalla tabella tutti i record con quegli ABI, poi inserisce le righe del
+file. Se l'eliminazione fallisce per un ABI, il processo si interrompe prima di
+qualsiasi inserimento.
+
+```bash
+python3 add_bin.py --update
 ```
 
 ## Trasferire BIN tra PSP: `migrate_bin.py`
