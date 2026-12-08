@@ -109,7 +109,8 @@ def process_and_insert_data(table_name, excel_file_path, update=False):
 
             if len(results) > 0:
                 # Il risultato della query non è vuoto -> skip e logga un warning
-                logging.warning(f"Row {index+2} - BIN {original_bin} (padded: {padded_bin}) saltato: è già compreso in un range esistente nella tabella.")
+                existing_abis = sorted({str(r.get('ABI', '')) for r in results})
+                logging.warning(f"Row {index+2} - BIN {original_bin} (padded: {padded_bin}) saltato: è già compreso in un range esistente nella tabella (ABI esistente: {', '.join(existing_abis)}).")
                 continue
 
         except HttpResponseError as e:
