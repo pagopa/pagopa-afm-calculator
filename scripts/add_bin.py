@@ -7,7 +7,8 @@ from azure.data.tables import TableClient
 from azure.core.exceptions import HttpResponseError
 
 # Configurazione del logging per il nostro script
-logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+logging.basicConfig(level=logging.INFO, format='%(asctime)s.%(msecs)03d %(levelname)s: %(message)s',
+                    datefmt='%Y-%m-%dT%H:%M:%S')
 
 # Silenziare i log di rete interni di Azure
 logging.getLogger('azure').setLevel(logging.WARNING)
@@ -15,6 +16,7 @@ logging.getLogger('urllib3').setLevel(logging.WARNING)
 
 # --- CONFIGURAZIONI AZURE ---
 CONNECTION_STRING = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
+RANGE_LENGTH = 19
 DEFAULT_TABLE_NAME = "pagopauweuafmsaissuerrangetable"
 DEFAULT_EXCEL_FILE_PATH = "input_file.xlsx"
 
@@ -72,6 +74,18 @@ def process_and_insert_data(table_name, excel_file_path, update=False):
         df.fillna('', inplace=True) # Sostituiamo i NaN con stringhe vuote
     except Exception as e:
         logging.error(f"Errore durante la lettura del file Excel: {e}")
+        return
+
+    # 2.2 Valida la lunghezza dei range: se anche una sola riga supera 19 caratteri si interrompe tutto
+    invalid_rows = False
+    for index, row in df.iterrows():
+        for column in ('LOW_RANGE', 'HIGH_RANGE'):
+            value = str(row[column]).strip()
+            if len(value) > RANGE_LENGTH:
+                logging.error(f"Row {index+2} - {column} '{value}' supera i {RANGE_LENGTH} caratteri ({len(value)}).")
+                invalid_rows = True
+    if invalid_rows:
+        logging.error("Interruzione del processo: il file contiene range non validi. Nessuna modifica effettuata.")
         return
 
     # 2.5 Con --update: elimina dalla tabella tutti i record degli ABI presenti nel file
