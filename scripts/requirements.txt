@@ -1,3 +1,4 @@
 pandas
 azure-data-tables
+azure-storage-blob
 openpyxl

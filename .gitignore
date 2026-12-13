@@ -11,3 +11,6 @@ target/**/*
 **/Chart.lock
 /.cache_ggshield
 **/.env
+docs/*
+scripts/*.xlsx
+scripts/*.csv
