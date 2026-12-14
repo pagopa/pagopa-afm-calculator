@@ -222,10 +222,13 @@ tiene conto delle righe che stanno per essere cancellate.
 
 `migrate --env ENV CSV [--label ...] [--dry-run] [--yes]`
 
-Per ogni riga `BIN;ABI_FROM;ABI_TO` cerca la riga con `PartitionKey` uguale al BIN e cambia **solo il campo `ABI`**
-(`ISSUER_ID` e il resto restano invariati). La riga **non viene aggiornata** e viene riportata se:
-il BIN non esiste; esistono più righe con la stessa `PartitionKey` (ambiguo); l'ABI attuale non coincide con
-`ABI_FROM` (attenzione agli zeri iniziali: `7601` ≠ `07601`).
+Per ogni riga `BIN;ABI_FROM;ABI_TO` cerca **tutte** le righe con `PartitionKey` uguale al BIN e cambia **solo il campo `ABI`**
+(`ISSUER_ID` e il resto restano invariati). Una riga della tabella **non viene aggiornata** e viene riportata se:
+il BIN non esiste; l'ABI attuale della riga non coincide con `ABI_FROM` (attenzione agli zeri iniziali: `7601` ≠ `07601`).
+
+Poiché la `PartitionKey` non è univoca, un BIN può avere più righe: in quel caso **vengono aggiornate tutte le righe che hanno
+`ABI_FROM`** e il piano lo segnala con un avviso (`BIN ... is shared by N rows: K row(s) ... updated`) e nella sezione
+"BINs shared by several rows". Le righe dello stesso BIN con un ABI diverso restano invariate e compaiono tra i mismatch di ABI.
 Vengono inoltre segnalati (senza bloccare) i casi in cui il range della riga non contiene il BIN o in cui altre righe lo contengono.
 
 ### `backup`

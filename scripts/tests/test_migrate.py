@@ -30,10 +30,31 @@ def test_not_found():
     assert plan.updates == [] and plan.not_found[0]["bin"] == "402360"
 
 
-def test_ambiguous_partition_key_is_not_updated():
+def test_partition_key_shared_by_several_rows_updates_every_matching_row_and_warns():
     current = [ent("441794", "36081", rk="1"), ent("441794", "36081", rk="2")]
     plan = migrate.plan_migrate([mig("441794")], current)
-    assert plan.updates == [] and len(plan.ambiguous) == 1 and len(plan.ambiguous[0]["entities"]) == 2
+    assert [u["row_key"] for u in plan.updates] == ["1", "2"]
+    assert len(plan.multi_row) == 1 and plan.multi_row[0]["bin"] == "441794"
+    assert plan.multi_row[0]["updated"] == 2 and plan.multi_row[0]["total"] == 2
+    warnings = [f for f in plan.findings if f.level == "warning"]
+    assert any("441794" in f.message and "2 rows" in f.message for f in warnings)
+    assert not plan.has_errors
+
+
+def test_shared_partition_key_updates_only_rows_with_the_expected_abi():
+    current = [ent("441794", "36081", rk="1"), ent("441794", "11111", rk="2")]
+    plan = migrate.plan_migrate([mig("441794")], current)
+    assert [u["row_key"] for u in plan.updates] == ["1"]
+    assert [m["row_key"] for m in plan.abi_mismatches] == ["2"] and plan.abi_mismatches[0]["actual_abi"] == "11111"
+    assert plan.multi_row[0]["updated"] == 1 and plan.multi_row[0]["total"] == 2
+
+
+def test_shared_partition_key_is_applied_to_every_row():
+    current = [ent("441794", "36081", rk="1"), ent("441794", "36081", rk="2")]
+    table, container = FakeTableClient(current), FakeContainerClient()
+    plan = migrate.plan_migrate([mig("441794")], current)
+    migrate.apply_migrate(table, container, TABLE, plan)
+    assert {r["RowKey"]: r["ABI"] for r in table.list_entities()} == {"1": "07601", "2": "07601"}
 
 
 def test_abi_mismatch_including_leading_zero():

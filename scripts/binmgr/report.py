@@ -38,7 +38,8 @@ def format_migrate_plan(plan) -> str:
     out += _section("Rows to update", ["BIN %(bin)s: ABI %(abi_from)s -> %(abi_to)s (PartitionKey=%(partition_key)s, RowKey=%(row_key)s)" % u for u in plan.updates])
     out += _section("BINs not found", ["BIN %(bin)s (expected ABI %(expected_abi)s)" % i for i in plan.not_found])
     out += _section("ABI_FROM mismatch", ["BIN %(bin)s: expected %(expected_abi)s, found %(actual_abi)r" % i for i in plan.abi_mismatches])
-    out += _section("Ambiguous PartitionKey (not updated)", ["BIN %s: %d rows" % (i["bin"], len(i["entities"])) for i in plan.ambiguous])
+    out += _section("BINs shared by several rows (every row with the expected ABI is updated)",
+                    ["BIN %(bin)s: %(total)d rows, %(updated)d updated" % i for i in plan.multi_row])
     events = []
     for item in plan.range_events:
         events.append("BIN %s (padded %s): own range contains it = %s" % (item["bin"], item["padded_bin"], item["source_in_range"]))

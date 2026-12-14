@@ -31,7 +31,7 @@ class MigratePlan:
     updates: list[dict] = field(default_factory=list)
     not_found: list[dict] = field(default_factory=list)
     abi_mismatches: list[dict] = field(default_factory=list)
-    ambiguous: list[dict] = field(default_factory=list)
+    multi_row: list[dict] = field(default_factory=list)   # BINs whose PartitionKey is shared by several rows
     range_events: list[dict] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
@@ -86,44 +86,50 @@ def plan_migrate(rows: Sequence[dict], current: Sequence[dict]) -> MigratePlan:
                 "BIN, ABI_FROM and ABI_TO are mandatory and BIN must be digits only (max %d)" % RANGE_LENGTH))
             continue
 
-        # PartitionKey is NOT unique (a BIN may have many rows): never assume one match.
+        # PartitionKey is NOT unique (a BIN may have many rows): every row of the BIN is considered.
         sources = [e for e in working if e.get("PartitionKey") == bin_]
         if not sources:
             plan.not_found.append({"bin": bin_, "expected_abi": abi_from, "partition_key": bin_})
             continue
+
+        updated = 0
+        for source in sources:
+            actual_abi = str(source.get("ABI", "")).strip()
+            if actual_abi != abi_from:
+                plan.abi_mismatches.append({
+                    "bin": bin_, "expected_abi": abi_from, "actual_abi": actual_abi,
+                    "partition_key": source.get("PartitionKey", ""), "row_key": source.get("RowKey", "")})
+                continue
+
+            # Informational only: does the row's own range contain the BIN, and does any other row?
+            padded = pad_bin(bin_)
+            containing = [e for e in working if range_contains(e, padded)]
+            source_in_range = any(entity_key(e) == entity_key(source) for e in containing)
+            additional = [_summary(e) for e in containing if entity_key(e) != entity_key(source)]
+            if not source_in_range or additional:
+                plan.range_events.append({
+                    "bin": bin_, "padded_bin": padded, "source": _summary(source),
+                    "source_in_range": source_in_range, "additional_entities": additional})
+
+            low, high = str(source.get("LOW_RANGE", "")), str(source.get("HIGH_RANGE", ""))
+            for name, digits in (("LOW_RANGE", significant_digits_low(low)), ("HIGH_RANGE", significant_digits_high(high))):
+                if digits > MAX_SIGNIFICANT_DIGITS:
+                    plan.findings.append(Finding(
+                        "warning", line, "BIN %s: %s of the row has %d significant digits (max %d)"
+                        % (bin_, name, digits, MAX_SIGNIFICANT_DIGITS)))
+
+            plan.updates.append({
+                "bin": bin_, "partition_key": source["PartitionKey"], "row_key": source["RowKey"],
+                "abi_from": abi_from, "abi_to": abi_to, "row": line})
+            source["ABI"] = abi_to
+            updated += 1
+
         if len(sources) > 1:
-            plan.ambiguous.append({"bin": bin_, "entities": [_summary(e) for e in sources]})
-            continue
-
-        source = sources[0]
-        actual_abi = str(source.get("ABI", "")).strip()
-        if actual_abi != abi_from:
-            plan.abi_mismatches.append({
-                "bin": bin_, "expected_abi": abi_from, "actual_abi": actual_abi,
-                "partition_key": source.get("PartitionKey", ""), "row_key": source.get("RowKey", "")})
-            continue
-
-        # Informational only: does the row's own range contain the BIN, and does any other row?
-        padded = pad_bin(bin_)
-        containing = [e for e in working if range_contains(e, padded)]
-        source_in_range = any(entity_key(e) == entity_key(source) for e in containing)
-        additional = [_summary(e) for e in containing if entity_key(e) != entity_key(source)]
-        if not source_in_range or additional:
-            plan.range_events.append({
-                "bin": bin_, "padded_bin": padded, "source": _summary(source),
-                "source_in_range": source_in_range, "additional_entities": additional})
-
-        low, high = str(source.get("LOW_RANGE", "")), str(source.get("HIGH_RANGE", ""))
-        for name, digits in (("LOW_RANGE", significant_digits_low(low)), ("HIGH_RANGE", significant_digits_high(high))):
-            if digits > MAX_SIGNIFICANT_DIGITS:
-                plan.findings.append(Finding(
-                    "warning", line, "BIN %s: %s of the row has %d significant digits (max %d)"
-                    % (bin_, name, digits, MAX_SIGNIFICANT_DIGITS)))
-
-        plan.updates.append({
-            "bin": bin_, "partition_key": source["PartitionKey"], "row_key": source["RowKey"],
-            "abi_from": abi_from, "abi_to": abi_to, "row": line})
-        source["ABI"] = abi_to
+            # Several rows share the PartitionKey: they are all processed, but the operator must know.
+            plan.multi_row.append({"bin": bin_, "total": len(sources), "updated": updated})
+            plan.findings.append(Finding(
+                "warning", line, "BIN %s is shared by %d rows: %d row(s) with ABI %s updated"
+                % (bin_, len(sources), updated, abi_from)))
     return plan
 
 
