@@ -393,8 +393,9 @@ Cambiamenti di comportamento da conoscere:
 
 - il backup viene caricato su blob container; se non si riesce a caricarlo non si scrive. Il nome del backup viene stampato prima di
   qualsiasi scrittura, così se un'operazione si interrompe sai quale file usare per tornare indietro;
-- `migrate`: se **una qualsiasi riga** del CSV non è valida (campi mancanti, BIN non numerico) l'intero comando si ferma con exit 2 e non
-  scrive nulla; il vecchio script segnalava la riga e processava le altre;
+- `migrate` valida **l'intero CSV prima di scrivere**: se anche una sola riga non è valida (campi mancanti, BIN non numerico o più lungo di
+  19 caratteri) le segnala tutte insieme, esce con exit 2 e **non scrive nulla**, nemmeno per le righe valide. Così la tabella non resta mai
+  a metà strada, con una parte dei BIN migrata e il resto no (il vecchio script processava le righe valide e saltava le altre);
 - `cache-refresh` richiede la subscription key di API Management (`AFM_CALCULATOR_SUBSCRIPTION_KEY`);
 - `--env` è obbligatorio, e prima di scrivere viene chiesta conferma (salvo `--yes`);
 - `add` scrive sempre tutte le colonne (anche `PRODUCT_TYPE` e `PRODUCT_CODE`, vuote se assenti);
