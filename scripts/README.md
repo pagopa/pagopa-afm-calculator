@@ -120,7 +120,7 @@ non esiste un valore predefinito, per evitare di operare per errore sull'ambient
 > ⚠️ La connection string e la subscription key devono essere quelle **dello stesso ambiente** indicato con `--env`. Prima di ogni modifica
 > il comando mostra ambiente, tabella e **nome dello storage account**: controllali prima di rispondere `y`.
 
-I backup finiscono nel container `bin-table-backups` dello storage account dell'ambiente (creato automaticamente al primo uso).
+I backup finiscono nel container `bin-table-backups` dello storage account dell'ambiente. Il container **deve già esistere**: lo crea l'infrastruttura (Terraform), non `binmgr`. Se manca, il comando si ferma con un errore prima di leggere o scrivere qualsiasi cosa.
 
 ## Comandi rapidi
 
@@ -406,6 +406,7 @@ Cambiamenti di comportamento da conoscere:
 | Exit 1 con "no terminal available for confirmation" | Eseguito senza terminale: aggiungere `--yes` |
 | Exit 2 con `Numeric cells found where text is required` | Alcune celle sono numeriche: formattare `BIN`, `ABI`, `LOW_RANGE`, `HIGH_RANGE` come **Testo** e reinserire i valori (l'errore indica riga e colonne) |
 | Exit 2 con `is not a plain digit string` | Il valore contiene caratteri non numerici (`402360.0`, `4.0236e+18`, spazi interni, lettere) |
+| `Backup container 'bin-table-backups' does not exist ...` | Il container dei backup non esiste nello storage account: verificare di usare la connection string dell'ambiente giusto, oppure farlo creare dall'infrastruttura (Terraform). `binmgr` non lo crea mai |
 | `Backup failed: ...` | Il backup non è stato caricato e non è stato scritto nulla: verificare credenziali e permessi sul container |
 | Il BIN risulta "saltato: già compreso in un range" | Esiste già un range che lo contiene; il report indica l'ABI proprietario. Per sostituire un PSP usare `--update` |
 | Restore: `sha256 mismatch` / `row count mismatch` | Il file del backup non è quello originale: scegliere un altro backup |

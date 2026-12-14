@@ -237,3 +237,16 @@ def test_restore_of_a_backup_with_range_above_long_max_is_blocked_even_in_dry_ru
         assert code == config.EXIT_INVALID_INPUT
     assert env.table.rows == before
     assert not any(b.operation == "pre-restore" for b in backup.list_backups(env.container, TABLE))
+
+
+def test_missing_backup_container_stops_before_any_write(tmp_path, capsys):
+    table = FakeTableClient([])
+
+    def no_container(connection_string, name):
+        raise backup.BackupError("Backup container %r does not exist in this storage account." % name)
+
+    code = cli.main(["add", "--env", "uat", "--excel-file", excel(tmp_path, [good_row()]), "--yes"], environ=ENV,
+                    table_factory=lambda cs, name: table, container_factory=no_container, is_tty=lambda: False)
+    assert code == config.EXIT_ERROR
+    assert "does not exist" in capsys.readouterr().err
+    assert table.rows == {}   # nothing was written

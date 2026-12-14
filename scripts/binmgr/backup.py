@@ -15,7 +15,6 @@ from collections.abc import Sequence
 from typing import Optional
 from urllib.parse import quote, unquote
 
-from azure.core.exceptions import ResourceExistsError
 
 from . import __version__
 from .model import KEY_COLUMNS, Finding, entity_key, normalize_entity
@@ -228,12 +227,20 @@ def parse_when(text: str, end_of_day: bool = False) -> datetime:
 
 
 def get_container_client(connection_string: str, container_name: str):
-    """Blob container client; the container is created on first use if missing."""
+    """Blob container client; the container MUST already exist.
+
+    Infrastructure is managed elsewhere (Terraform), so this tool never creates containers:
+    a missing one is reported as an error before anything is read or written.
+    """
+    from azure.core.exceptions import ResourceNotFoundError
     from azure.storage.blob import BlobServiceClient
 
     client = BlobServiceClient.from_connection_string(connection_string).get_container_client(container_name)
     try:
-        client.create_container()
-    except ResourceExistsError:
-        pass
+        client.get_container_properties()
+    except ResourceNotFoundError:
+        raise BackupError(
+            "Backup container %r does not exist in this storage account. It is created by the infrastructure "
+            "(Terraform), not by this tool: check the environment and the connection string, or ask for it "
+            "to be provisioned." % container_name)
     return client

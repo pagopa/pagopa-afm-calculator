@@ -167,3 +167,49 @@ def test_backup_still_works_when_the_os_user_cannot_be_determined(monkeypatch):
     info = backup.create_backup(FakeTableClient([entity("a", "1")]), container, TABLE, "manual")
     assert info.created_by == "unknown"
     assert backup.list_backups(container, TABLE)[0].created_by == "unknown"
+
+
+# --------------------------------------------------------------------------- container must already exist
+class _FakeBlobService:
+    """Stands in for BlobServiceClient: records whether anyone tried to create the container."""
+
+    def __init__(self, exists):
+        self.exists, self.created = exists, False
+        service = self
+
+        class _Container:
+            def get_container_properties(self):
+                if not service.exists:
+                    from azure.core.exceptions import ResourceNotFoundError
+                    raise ResourceNotFoundError(message="ContainerNotFound")
+                return object()
+
+            def create_container(self):
+                service.created = True
+
+        self._container = _Container()
+
+    def get_container_client(self, name):
+        return self._container
+
+
+def _patch_blob_service(monkeypatch, service):
+    import azure.storage.blob as blob_module
+    monkeypatch.setattr(blob_module.BlobServiceClient, "from_connection_string",
+                        staticmethod(lambda connection_string: service))
+
+
+def test_get_container_client_returns_the_existing_container(monkeypatch):
+    service = _FakeBlobService(exists=True)
+    _patch_blob_service(monkeypatch, service)
+    assert backup.get_container_client("cs", "bin-table-backups") is service._container
+    assert service.created is False
+
+
+def test_get_container_client_fails_when_the_container_is_missing_and_never_creates_it(monkeypatch):
+    service = _FakeBlobService(exists=False)
+    _patch_blob_service(monkeypatch, service)
+    with pytest.raises(backup.BackupError) as error:
+        backup.get_container_client("cs", "bin-table-backups")
+    assert "bin-table-backups" in str(error.value) and "does not exist" in str(error.value)
+    assert service.created is False

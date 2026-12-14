@@ -14,3 +14,6 @@ target/**/*
 docs/*
 scripts/*.xlsx
 scripts/*.csv
+__pycache__/
+*.pyc
+.pytest_cache/
