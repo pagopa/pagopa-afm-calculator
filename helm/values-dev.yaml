@@ -85,7 +85,7 @@ microservice-chart:
     CDI_CONTAINER_NAME: 'cdis'
     OTEL_SERVICE_NAME: "pagopa-afm-utils"
     OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=dev"
-    OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.elastic-system.svc:4317"
+    OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-scalable-lb-collector.otel.svc.cluster.local:4317"
     OTEL_LOGS_EXPORTER: none
     OTEL_TRACES_SAMPLER: "always_on"
   envFieldRef:
