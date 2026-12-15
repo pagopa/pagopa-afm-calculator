@@ -150,9 +150,14 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
         if owners:
             where = sorted({"row %d of this file" % file_lines[id(e)] if id(e) in file_lines
                             else "existing ABI %s" % str(e.get("ABI", "")) for e in owners})
+            # The PSP overlapping itself is the "replace the PSP" case: point to --update. Not when the
+            # overlap is with another ABI or with an earlier row of the same file (update would not help).
+            hint = ""
+            if all(id(e) not in file_lines and str(e.get("ABI", "")).strip() == _clean(row, "ABI") for e in owners):
+                hint = ". Same ABI as the file: use --update to replace the rows of this ABI"
             plan.findings.append(Finding(
-                "error", line, "BIN %s (padded %s) is already inside an existing range (%s)"
-                % (bin_, padded, ", ".join(where)), "ADD-E12"))
+                "error", line, "BIN %s (padded %s) is already inside an existing range (%s)%s"
+                % (bin_, padded, ", ".join(where), hint), "ADD-E12"))
             continue
         if (bin_, bin_) in existing_keys:
             plan.findings.append(Finding(

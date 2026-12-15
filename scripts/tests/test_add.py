@@ -340,3 +340,15 @@ def test_empty_product_category_is_a_warning_and_stored_as_empty_string():
     plan = add.plan_add([file_row("402360", category="")], [])
     assert plan.to_insert[0]["PRODUCT_CATEGORY"] == "" and not plan.has_errors
     assert any(f.level == "warning" and "PRODUCT_CATEGORY" in f.message for f in plan.findings)
+
+
+def test_e12_suggests_update_only_when_every_owner_has_the_same_abi_as_the_row():
+    same = add.plan_add([file_row("402360", abi="07601")], [existing("402360", "07601", "402360", "402360")])
+    assert "--update" in same.findings[0].message and same.findings[0].code == "ADD-E12"
+    other = add.plan_add([file_row("402360", abi="07601")], [existing("402360", "36081", "402360", "402360")])
+    assert "--update" not in other.findings[0].message
+    mixed = add.plan_add([file_row("402360", abi="07601")], [existing("402360", "36081", "402360", "402360"),
+                                                              existing("999999", "07601", "4023", "4023", rk="x")])
+    assert "--update" not in mixed.findings[0].message
+    twice = add.plan_add([file_row("402360"), file_row("402360")], [])
+    assert "--update" not in twice.findings[0].message  # the overlap is inside the file: update would not help

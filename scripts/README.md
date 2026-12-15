@@ -319,7 +319,7 @@ Le righe con `BIN` vuoto sono ignorate.
 | `ADD-E09` | `LOW_RANGE`/`HIGH_RANGE` maggiori di `9223372036854775807` (il calculator non riuscirebbe a leggere la tabella) | `9300000000000000000` |
 | `ADD-E10` | `LOW_RANGE` maggiore di `HIGH_RANGE` | `4023619999999999999` / `4023609999999999999` |
 | `ADD-E11` | Il range ha **più cifre significative della lunghezza del BIN**: dopo le prime `len(BIN)` cifre `LOW_RANGE` può avere solo `0` e `HIGH_RANGE` solo `9` (vedi sotto) | BIN `401820` con `LOW_RANGE 4018202080000000000` |
-| `ADD-E12` | Il BIN (esteso a 19 cifre con zeri) è **già compreso in un range esistente**: nella tabella oppure in una riga precedente dello stesso file. Il messaggio indica l'ABI proprietario o la riga del file | BIN già presente nella tabella; stesso BIN due volte nel file |
+| `ADD-E12` | Il BIN (esteso a 19 cifre con zeri) è **già compreso in un range esistente**: nella tabella oppure in una riga precedente dello stesso file. Il messaggio indica l'ABI proprietario o la riga del file. Se il proprietario ha **lo stesso ABI** della riga (il PSP che si sovrappone a se stesso: tipico di una revisione della sua lista) il messaggio suggerisce `--update`, che sostituisce tutte le righe di quell'ABI | BIN già presente nella tabella; stesso BIN due volte nel file |
 | `ADD-E13` | Esiste già una riga con la **stessa chiave** (`PartitionKey` e `RowKey` uguali al BIN) | BIN già in tabella con un range che non lo contiene |
 
 **Come funziona `ADD-E11`.** afm-calculator conosce solo le prime cifre della carta (pari alla lunghezza del BIN) e completa
@@ -521,7 +521,7 @@ Cambiamenti di comportamento da conoscere:
 | Exit 2 con `ADD-E11` (`is more precise than BIN`) | Dopo le prime cifre pari alla lunghezza del BIN il range ha cifre che non sono padding: il range va riportato alla precisione del BIN (vedi [Controlli di `add`](#controlli-di-add-bloccanti-e-avvisi)) |
 | `Backup container 'bin-table-backups' does not exist ...` | Il container dei backup non esiste nello storage account: verificare di usare la connection string dell'ambiente giusto, oppure farlo creare dall'infrastruttura (Terraform). `binmgr` non lo crea mai |
 | `Backup failed: ...` | Il backup non è stato caricato e non è stato scritto nulla: verificare credenziali e permessi sul container |
-| Exit 2 con `ADD-E12` (`is already inside an existing range`) | Esiste già un range che contiene il BIN (nella tabella o in una riga precedente del file); il messaggio indica l'ABI proprietario o la riga. Togliere il BIN dal file, oppure, per sostituire un PSP, usare `--update` |
+| Exit 2 con `ADD-E12` (`is already inside an existing range`) | Esiste già un range che contiene il BIN (nella tabella o in una riga precedente del file); il messaggio indica l'ABI proprietario o la riga. Se l'ABI proprietario è lo stesso del file, usare `--update` (sostituisce tutte le righe di quell'ABI); se è un altro ABI, correggere il file: `--update` non aiuta |
 | Exit 2 con `ADD-E13` (`a row with this key already exists`) | Esiste già una riga con `PartitionKey` e `RowKey` uguali al BIN: togliere il BIN dal file o usare `--update` |
 | Restore: `sha256 mismatch` / `row count mismatch` | Il file del backup non è quello originale: scegliere un altro backup |
 | `Environment variable AFM_CALCULATOR_SUBSCRIPTION_KEY is not set` | `cache-refresh` richiede la subscription key di API Management: impostarla nella shell (vedi [Credenziali](#credenziali-e-ambienti)) |
