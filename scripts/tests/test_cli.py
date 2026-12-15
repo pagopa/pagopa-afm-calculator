@@ -45,8 +45,8 @@ def excel(tmp_path, rows):
 
 
 def good_row(bin_="402360", **extra):
-    row = {"BIN": bin_, "ABI": "07601", "CIRCUIT": "VISA", "LOW_RANGE": bin_, "HIGH_RANGE": bin_,
-           "PRODUCT_CATEGORY": "D - Debit"}
+    row = {"BIN": bin_, "ABI": "07601", "CIRCUIT": "VISA", "LOW_RANGE": bin_.ljust(19, "0"),
+           "HIGH_RANGE": bin_.ljust(19, "9"), "PRODUCT_CATEGORY": "D - Debit"}
     row.update(extra)
     return row
 
@@ -74,6 +74,42 @@ def test_add_with_invalid_range_exits_2_and_writes_nothing(tmp_path):
     rows = [good_row(LOW_RANGE="4" * 20)]
     assert env.run("add", "--env", "prod", "--excel-file", excel(tmp_path, rows), "--yes") == config.EXIT_INVALID_INPUT
     assert env.container.blobs == {} and env.table.rows == {}
+
+
+def test_add_plan_shows_check_codes_and_a_summary_of_the_blocking_ones(tmp_path, capsys):
+    env = Env([ent("402360")])
+    rows = [good_row("402360"), good_row("402361", LOW_RANGE="402361"), good_row("402362", LOW_RANGE="402362")]
+    assert env.run("add", "--env", "prod", "--excel-file", excel(tmp_path, rows), "--dry-run") == config.EXIT_INVALID_INPUT
+    out = capsys.readouterr().out
+    assert "ERROR [ADD-E12] row 2:" in out and "ERROR [ADD-E08] row 3:" in out
+    assert "Blocking errors: 3" in out and "ADD-E08 x2" in out and "ADD-E12 x1" in out
+    assert "Rows skipped" not in out
+
+
+def test_add_warnings_are_listed_apart_with_their_code(tmp_path, capsys):
+    env = Env()
+    rows = [good_row("402360", PRODUCT_CATEGORY="DEBIT")]
+    assert env.run("add", "--env", "prod", "--excel-file", excel(tmp_path, rows), "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Warnings: 1" in out and "WARNING [ADD-W01] row 2:" in out and "Blocking errors" not in out
+
+
+def test_unreadable_excel_reports_its_code(tmp_path, capsys):
+    path = tmp_path / "broken.xlsx"
+    path.write_text("not an excel file")
+    assert Env().run("add", "--env", "prod", "--excel-file", str(path), "--dry-run") == config.EXIT_INVALID_INPUT
+    assert "[ADD-E01]" in capsys.readouterr().err
+
+
+def test_numeric_excel_cells_report_their_code(tmp_path, capsys):
+    import openpyxl
+    path = str(tmp_path / "numeric.xlsx")
+    workbook = openpyxl.Workbook()
+    workbook.active.append(["BIN", "ABI", "CIRCUIT", "LOW_RANGE", "HIGH_RANGE", "PRODUCT_CATEGORY"])
+    workbook.active.append([402360, "07601", "VISA", "4023600000000000000", "4023609999999999999", "D"])
+    workbook.save(path)
+    assert Env().run("add", "--env", "prod", "--excel-file", path, "--dry-run") == config.EXIT_INVALID_INPUT
+    assert "[ADD-E03]" in capsys.readouterr().err
 
 
 def test_add_happy_path_backs_up_then_inserts(tmp_path):
@@ -250,3 +286,40 @@ def test_missing_backup_container_stops_before_any_write(tmp_path, capsys):
     assert code == config.EXIT_ERROR
     assert "does not exist" in capsys.readouterr().err
     assert table.rows == {}   # nothing was written
+
+
+def test_migrate_plan_prints_codes_for_errors_and_exits_2(tmp_path, capsys):
+    csv_path = tmp_path / "m.csv"
+    csv_path.write_text("BIN;ABI_FROM;ABI_TO\n40236x;36081;07601\n", encoding="utf-8")
+    assert Env().run("migrate", "--env", "prod", str(csv_path), "--dry-run") == config.EXIT_INVALID_INPUT
+    out = capsys.readouterr().out
+    assert "ERROR [MIG-E04] row 2:" in out and "Summary: MIG-E04 x1" in out
+
+
+def test_migrate_csv_problems_report_their_code_on_stderr(tmp_path, capsys):
+    csv_path = tmp_path / "m.csv"
+    csv_path.write_text("BIN;ABI_FROM\n1;2\n", encoding="utf-8")
+    assert Env().run("migrate", "--env", "prod", str(csv_path), "--dry-run") == config.EXIT_INVALID_INPUT
+    assert "[MIG-E02]" in capsys.readouterr().err
+    assert Env().run("migrate", "--env", "prod", str(tmp_path / "missing.csv"), "--dry-run") == config.EXIT_INVALID_INPUT
+    assert "[MIG-E01]" in capsys.readouterr().err
+
+
+def test_restore_errors_report_their_code(capsys):
+    assert Env().run("restore", "--env", "prod", "--backup", "nope.csv", "--yes") == config.EXIT_ERROR
+    assert "[RST-E01]" in capsys.readouterr().err
+    env = Env([ent("402360")])
+    seed_backups(env)
+    name = TABLE + "/20261209T100000Z_manual.csv"
+    data, meta = env.container.blobs[name]
+    env.container.blobs[name] = (data.replace(b"36081", b"11111"), meta)
+    assert env.run("restore", "--env", "prod", "--backup", name, "--yes") == config.EXIT_ERROR
+    assert "[RST-E02]" in capsys.readouterr().err
+
+
+def test_restore_above_long_max_prints_its_code(capsys):
+    env = Env([ent("402360", HIGH_RANGE="9300000000000000000")])
+    seed_backups(env)
+    assert env.run("restore", "--env", "prod", "--backup", "20261209T100000Z_manual.csv", "--dry-run") == config.EXIT_INVALID_INPUT
+    out = capsys.readouterr().out
+    assert "ERROR [RST-E04]" in out and "Blocking errors: 1" in out

@@ -11,17 +11,17 @@ from typing import Optional
 from azure.data.tables import UpdateMode
 
 from .backup import create_backup
+from .checks import CheckFailed
 from .model import (
-    MAX_SIGNIFICANT_DIGITS,
-    RANGE_LENGTH,
     Finding,
+    columns_more_precise_than_bin,
     entity_key,
     pad_bin,
+    pad_high,
+    pad_low,
     range_contains,
-    significant_digits_high,
-    significant_digits_low,
 )
-from .validation import require_columns
+from .validation import MAX_BIN_LENGTH, precision_message, require_columns
 
 MIGRATE_COLUMNS = ("BIN", "ABI_FROM", "ABI_TO")
 
@@ -48,9 +48,9 @@ def read_migration_rows(path: str) -> list[dict]:
     """Read the ``;``-delimited CSV (BIN is kept as text to preserve leading zeros)."""
     with open(path, newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle, delimiter=";")
-        findings = require_columns(reader.fieldnames or [], MIGRATE_COLUMNS)
+        findings = require_columns(reader.fieldnames or [], MIGRATE_COLUMNS, "MIG-E02")
         if findings:
-            raise ValueError(findings[0].message)
+            raise CheckFailed("MIG-E02", findings[0].message)
         return [{k: (v or "").strip() for k, v in row.items() if k} for row in reader]
 
 
@@ -80,10 +80,14 @@ def plan_migrate(rows: Sequence[dict], current: Sequence[dict]) -> MigratePlan:
         abi_to = str(row.get("ABI_TO", "")).strip()
         if not (bin_ or abi_from or abi_to):
             continue  # completely blank line
-        if not bin_ or not abi_from or not abi_to or not bin_.isdigit() or len(bin_) > RANGE_LENGTH:
+        if not bin_ or not abi_from or not abi_to:
             plan.findings.append(Finding(
-                "error", line,
-                "BIN, ABI_FROM and ABI_TO are mandatory and BIN must be digits only (max %d)" % RANGE_LENGTH))
+                "error", line, "BIN, ABI_FROM and ABI_TO are mandatory (BIN %r, ABI_FROM %r, ABI_TO %r)"
+                % (bin_, abi_from, abi_to), "MIG-E03"))
+            continue
+        if not (bin_.isdigit() and bin_.isascii()) or len(bin_) > MAX_BIN_LENGTH:
+            plan.findings.append(Finding(
+                "error", line, "BIN %r must be digits only (max %d)" % (bin_, MAX_BIN_LENGTH), "MIG-E04"))
             continue
 
         # PartitionKey is NOT unique (a BIN may have many rows): every row of the BIN is considered.
@@ -112,11 +116,12 @@ def plan_migrate(rows: Sequence[dict], current: Sequence[dict]) -> MigratePlan:
                     "source_in_range": source_in_range, "additional_entities": additional})
 
             low, high = str(source.get("LOW_RANGE", "")), str(source.get("HIGH_RANGE", ""))
-            for name, digits in (("LOW_RANGE", significant_digits_low(low)), ("HIGH_RANGE", significant_digits_high(high))):
-                if digits > MAX_SIGNIFICANT_DIGITS:
+            if low.isdigit() and high.isdigit():
+                low, high = pad_low(low), pad_high(high)
+                for name in columns_more_precise_than_bin(bin_, low, high):
+                    value, padding = (low, "0") if name == "LOW_RANGE" else (high, "9")
                     plan.findings.append(Finding(
-                        "warning", line, "BIN %s: %s of the row has %d significant digits (max %d)"
-                        % (bin_, name, digits, MAX_SIGNIFICANT_DIGITS)))
+                        "warning", line, precision_message(bin_, name, value, padding), "MIG-W05"))
 
             plan.updates.append({
                 "bin": bin_, "partition_key": source["PartitionKey"], "row_key": source["RowKey"],
@@ -129,7 +134,7 @@ def plan_migrate(rows: Sequence[dict], current: Sequence[dict]) -> MigratePlan:
             plan.multi_row.append({"bin": bin_, "total": len(sources), "updated": updated})
             plan.findings.append(Finding(
                 "warning", line, "BIN %s is shared by %d rows: %d row(s) with ABI %s updated"
-                % (bin_, len(sources), updated, abi_from)))
+                % (bin_, len(sources), updated, abi_from), "MIG-W03"))
     return plan
 
 

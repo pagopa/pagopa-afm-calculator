@@ -10,7 +10,6 @@ RANGE_LENGTH = 19
 # afm-calculator maps LOW_RANGE / HIGH_RANGE to a Java ``Long`` and compares NUMBERS, not strings.
 # A single value above Long.MAX_VALUE makes the calculator unable to load the whole table.
 LONG_MAX = 9223372036854775807
-MAX_SIGNIFICANT_DIGITS = 6
 
 # Properties every row must carry as a string (empty string when there is no value):
 # the AFM application fails on a missing/null property.
@@ -47,14 +46,20 @@ def pad_high(value: str) -> str:
     return value.ljust(RANGE_LENGTH, "9")
 
 
-def significant_digits_low(low: str) -> int:
-    """Number of meaningful leading digits of a padded LOW_RANGE (trailing zeros are padding)."""
-    return len(low.rstrip("0"))
+def columns_more_precise_than_bin(bin_: str, low: str, high: str) -> list[str]:
+    """Names of the ranges (``LOW_RANGE`` / ``HIGH_RANGE``) that are more precise than the BIN.
 
-
-def significant_digits_high(high: str) -> int:
-    """Number of meaningful leading digits of a padded HIGH_RANGE (trailing nines are padding)."""
-    return len(high.rstrip("9"))
+    AFM only knows the first ``len(bin_)`` digits of a card and pads the rest with zeros, so
+    everything after position ``len(bin_)`` of a 19-char range must be padding: only ``0`` in the
+    low one, only ``9`` in the high one. Looking at that tail, instead of counting digits without
+    trailing zeros/nines, keeps the BINs that themselves end with 0 or 9 valid.
+    """
+    wrong = []
+    if low[len(bin_):].strip("0"):
+        wrong.append("LOW_RANGE")
+    if high[len(bin_):].strip("9"):
+        wrong.append("HIGH_RANGE")
+    return wrong
 
 
 def is_property(name: str) -> bool:
@@ -118,9 +123,10 @@ class Finding:
     """A validation/report message. ``level`` is one of: error, warning, info.
 
     ``row`` is the spreadsheet/CSV line number (header = 1) when the message refers
-    to an input row, otherwise ``None``.
+    to an input row, otherwise ``None``. ``code`` is set by the checks of ``add``.
     """
 
     level: str
     row: Optional[int]
     message: str
+    code: Optional[str] = None  # identifies the check (see ``checks.py``) so the plan maps to the README

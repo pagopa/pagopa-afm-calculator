@@ -10,7 +10,8 @@ def format_findings(findings: Sequence[Finding]) -> str:
     lines = []
     for finding in findings:
         where = "row %d: " % finding.row if finding.row else ""
-        lines.append("  %s %s%s" % (finding.level.upper(), where, finding.message))
+        code = "[%s] " % finding.code if finding.code else ""
+        lines.append("  %s %s%s%s" % (finding.level.upper(), code, where, finding.message))
     return "\n".join(lines)
 
 
@@ -27,27 +28,52 @@ def format_add_plan(plan) -> str:
     out += _section("Rows to insert", [
         "row %d: BIN %s ABI %s range [%s, %s]" % (line, e["PartitionKey"], e["ABI"], e["LOW_RANGE"], e["HIGH_RANGE"])
         for e, line in zip(plan.to_insert, plan.insert_rows)])
-    out += _section("Rows skipped", ["row %s: %s" % (f.row, f.message) for f in plan.skipped])
-    if plan.findings:
-        out += ["", "Findings:", format_findings(plan.findings)]
+    out += _findings_blocks(plan.findings, "the whole file is rejected, nothing is written")
     return "\n".join(out)
+
+
+def _findings_blocks(findings: Sequence[Finding], blocking_note: str) -> list[str]:
+    """``Blocking errors`` and ``Warnings`` blocks, each closed by a per-code summary."""
+    out: list[str] = []
+    errors = [f for f in findings if f.level == "error"]
+    warnings = [f for f in findings if f.level == "warning"]
+    if errors:
+        out += ["", "Blocking errors: %d (%s)" % (len(errors), blocking_note),
+                format_findings(errors), "  Summary: " + _count_by_code(errors)]
+    if warnings:
+        out += ["", "Warnings: %d" % len(warnings), format_findings(warnings), "  Summary: " + _count_by_code(warnings)]
+    return out
+
+
+def _count_by_code(findings: Sequence[Finding]) -> str:
+    counts: dict[str, int] = {}
+    for finding in findings:
+        counts[finding.code or "-"] = counts.get(finding.code or "-", 0) + 1
+    return ", ".join("%s x%d" % (code, counts[code]) for code in sorted(counts))
 
 
 def format_migrate_plan(plan) -> str:
     out = ["=== Plan: migrate BINs ==="]
     out += _section("Rows to update", ["BIN %(bin)s: ABI %(abi_from)s -> %(abi_to)s (PartitionKey=%(partition_key)s, RowKey=%(row_key)s)" % u for u in plan.updates])
-    out += _section("BINs not found", ["BIN %(bin)s (expected ABI %(expected_abi)s)" % i for i in plan.not_found])
-    out += _section("ABI_FROM mismatch", ["BIN %(bin)s: expected %(expected_abi)s, found %(actual_abi)r" % i for i in plan.abi_mismatches])
-    out += _section("BINs shared by several rows (every row with the expected ABI is updated)",
+    out += _section("BINs not found [MIG-W01]", ["BIN %(bin)s (expected ABI %(expected_abi)s)" % i for i in plan.not_found])
+    out += _section("ABI_FROM mismatch [MIG-W02]", ["BIN %(bin)s: expected %(expected_abi)s, found %(actual_abi)r" % i for i in plan.abi_mismatches])
+    out += _section("BINs shared by several rows [MIG-W03]",
                     ["BIN %(bin)s: %(total)d rows, %(updated)d updated" % i for i in plan.multi_row])
+    # One entry per BIN (a header line plus one line per other owner), so the count and the
+    # "... and N more" refer to BINs, not to text lines.
     events = []
     for item in plan.range_events:
-        events.append("BIN %s (padded %s): own range contains it = %s" % (item["bin"], item["padded_bin"], item["source_in_range"]))
+        lines = ["BIN %s (padded %s): %s the range of the row being updated"
+                 % (item["bin"], item["padded_bin"], "inside" if item["source_in_range"] else "NOT inside")]
         for extra in item["additional_entities"]:
-            events.append("   also in PartitionKey=%(partition_key)s RowKey=%(row_key)s [%(low_range)s, %(high_range)s] ABI %(abi)s" % extra)
-    out += _section("Range events", events)
-    if plan.findings:
-        out += ["", "Findings:", format_findings(plan.findings)]
+            lines.append("   also covered by PartitionKey=%(partition_key)s RowKey=%(row_key)s [%(low_range)s, %(high_range)s] ABI %(abi)s" % extra)
+        events.append(lines)
+    out += ["", "BINs outside their own range or covered by other rows [MIG-W04]: %d" % len(events)]
+    for lines in events[:_EXAMPLES]:
+        out += ["  " + line for line in lines]
+    if len(events) > _EXAMPLES:
+        out.append("  ... and %d more" % (len(events) - _EXAMPLES))
+    out += _findings_blocks(plan.findings, "nothing is written")
     return "\n".join(out)
 
 
@@ -64,8 +90,7 @@ def format_restore_diff(diff, info, findings: Sequence[Finding] = ()) -> str:
     out += _section("Rows to replace", ["%s/%s" % (r["PartitionKey"], r["RowKey"]) for r in diff.to_replace])
     out += _section("Rows to delete", ["%s/%s" % (r["PartitionKey"], r["RowKey"]) for r in diff.to_delete])
     out.append("\nRows unchanged: %d" % diff.unchanged)
-    if findings:
-        out += ["", "Findings:", format_findings(findings)]
+    out += _findings_blocks(findings, "this backup cannot be restored, nothing is written")
     return "\n".join(out)
 
 

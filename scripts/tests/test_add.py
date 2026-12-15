@@ -10,8 +10,8 @@ TABLE = "pagopauweuafmsaissuerrangetable"
 def file_row(bin_, abi="07601", low=None, high=None, category="D - Debit", **extra):
     row = {
         "BIN": bin_, "ABI": abi, "CIRCUIT": "VISA",
-        "LOW_RANGE": low if low is not None else bin_,
-        "HIGH_RANGE": high if high is not None else bin_,
+        "LOW_RANGE": low if low is not None else bin_.ljust(19, "0"),
+        "HIGH_RANGE": high if high is not None else bin_.ljust(19, "9"),
         "PRODUCT_CATEGORY": category,
     }
     row.update(extra)
@@ -30,8 +30,16 @@ def messages(findings):
     return " | ".join(f.message for f in findings)
 
 
+def codes(plan):
+    return sorted(f.code for f in plan.findings if f.level == "error")
+
+
+def warning_codes(plan):
+    return sorted(f.code for f in plan.findings if f.level == "warning")
+
+
 def test_plain_row_is_inserted_with_all_schema_columns():
-    plan = add.plan_add([file_row("402360", low="402360", high="402360")], [])
+    plan = add.plan_add([file_row("402360")], [])
     (entity,) = plan.to_insert
     assert entity["PartitionKey"] == entity["RowKey"] == "402360"
     assert entity["LOW_RANGE"] == "4023600000000000000"
@@ -48,30 +56,45 @@ def test_product_type_and_code_come_from_the_excel_when_present():
     assert plan.to_insert[0]["PRODUCT_TYPE"] == "2" and plan.to_insert[0]["PRODUCT_CODE"] == "N"
 
 
-def test_bin_inside_existing_range_is_skipped_and_names_the_owner():
+def test_bin_inside_existing_range_blocks_the_file_and_names_the_owner():
     current = [existing("402360", "36081", "402360", "402360")]
     plan = add.plan_add([file_row("402360")], current)
+    assert codes(plan) == ["ADD-E12"] and "36081" in messages(plan.findings)
     assert plan.to_insert == []
-    assert "36081" in messages(plan.skipped)
-    assert not plan.has_errors
 
 
-def test_same_bin_twice_in_file_skips_the_second():
+def test_same_bin_twice_in_file_blocks_the_file_on_the_second_row():
     plan = add.plan_add([file_row("402360"), file_row("402360", abi="99999")], [])
-    assert len(plan.to_insert) == 1 and len(plan.skipped) == 1
-    assert plan.skipped[0].row == 3
+    (finding,) = [f for f in plan.findings if f.level == "error"]
+    assert finding.code == "ADD-E12" and finding.row == 3 and "row 2 of this file" in finding.message
+    assert plan.to_insert == []
 
 
-def test_overlapping_ranges_in_file_skip_the_second_row():
-    rows = [file_row("402360", low="4023", high="4023"), file_row("402361", low="402361", high="402361")]
+def test_overlapping_ranges_in_file_block_the_file():
+    rows = [file_row("402360", low="4023000000000000000", high="4023999999999999999"), file_row("402361")]
     plan = add.plan_add(rows, [])
-    assert [e["PartitionKey"] for e in plan.to_insert] == ["402360"]  # 4023 covers 402361
+    assert codes(plan) == ["ADD-E12"] and plan.to_insert == []  # the range of row 2 covers BIN 402361
 
 
-def test_existing_key_is_reported_not_overwritten():
+def test_existing_key_blocks_the_file():
     current = [existing("402360", "36081", "500000", "500000")]
     plan = add.plan_add([file_row("402360")], current)
-    assert plan.to_insert == [] and "already exists" in messages(plan.skipped)
+    assert codes(plan) == ["ADD-E13"] and plan.to_insert == []
+
+
+def test_one_bad_row_rejects_the_whole_file_even_if_the_others_are_fine():
+    current = [existing("402360", "36081", "402360", "402360")]
+    plan = add.plan_add([file_row("402361"), file_row("402360"), file_row("402362")], current)
+    assert plan.has_errors and plan.to_insert == [] and plan.insert_rows == []
+
+
+def test_every_blocking_row_is_reported_at_once():
+    current = [existing("402360", "36081", "402360", "402360")]
+    rows = [file_row("402360"), file_row("40236x", low="4023600000000000000", high="4023609999999999999"),
+            file_row("402363", low="4023630000000000")]
+    plan = add.plan_add(rows, current)
+    assert [(f.row, f.code) for f in plan.findings if f.level == "error"] == [
+        (2, "ADD-E12"), (3, "ADD-E04"), (4, "ADD-E08")]
 
 
 def test_update_deletes_the_abis_in_the_file_and_simulation_ignores_them():
@@ -85,28 +108,81 @@ def test_update_deletes_the_abis_in_the_file_and_simulation_ignores_them():
 
 def test_range_longer_than_19_is_an_error_and_nothing_is_planned():
     plan = add.plan_add([file_row("402360", low="40236000000000000000"), file_row("402361")], [])
-    assert plan.has_errors and plan.to_insert == [] and plan.to_delete == []
+    assert codes(plan) == ["ADD-E08"] and plan.to_insert == [] and plan.to_delete == []
 
 
-def test_numeric_excel_cell_is_an_error():
+def test_range_shorter_than_19_is_an_error_too():
+    plan = add.plan_add([file_row("402360", low="402360", high="402360")], [])
+    assert codes(plan) == ["ADD-E08", "ADD-E08"] and plan.to_insert == []
+
+
+def test_update_plan_is_empty_when_the_file_has_errors():
+    current = [existing("402361", "07601", "402361", "402361")]
+    plan = add.plan_add([file_row("402360", abi="07601", low="402360")], current, update=True)
+    assert plan.has_errors and plan.to_delete == [] and plan.to_insert == []
+
+
+def test_bin_up_to_8_digits_is_accepted_and_9_is_an_error():
+    ok = add.plan_add([file_row("40236012")], [])
+    assert not ok.has_errors and len(ok.to_insert) == 1
+    too_long = add.plan_add([file_row("402360123")], [])
+    assert codes(too_long) == ["ADD-E05"] and too_long.to_insert == []
+
+
+def test_range_with_more_digits_than_the_bin_is_an_error():
+    plan = add.plan_add([file_row("401820", low="4018202080000000000", high="4018202089999999999")], [])
+    assert codes(plan) == ["ADD-E11", "ADD-E11"] and plan.to_insert == []
+    assert "LOW_RANGE" in plan.findings[0].message and "HIGH_RANGE" in plan.findings[1].message
+
+
+def test_only_padding_after_the_bin_digits_is_accepted_even_when_the_bin_ends_with_0_or_9():
+    rows = [file_row("402360"), file_row("370249")]  # LOW ends with the BIN's own 0, HIGH with the BIN's own 9
+    plan = add.plan_add(rows, [])
+    assert not plan.has_errors and len(plan.to_insert) == 2
+
+
+def test_range_wider_than_the_bin_is_accepted_when_it_is_padding_only():
+    plan = add.plan_add([file_row("370000", low="3700000000000000000", high="3702459999999999999")], [])
+    assert not plan.has_errors and len(plan.to_insert) == 1
+
+
+def test_non_padding_digit_after_the_bin_is_reported_per_column():
+    only_high = add.plan_add([file_row("402360", high="4023609999999999990")], [])
+    (finding,) = [f for f in only_high.findings if f.level == "error"]
+    assert finding.code == "ADD-E11" and "HIGH_RANGE" in finding.message and finding.row == 2
+
+
+def test_precision_check_is_skipped_for_rows_whose_bin_or_ranges_are_already_invalid():
+    plan = add.plan_add([file_row("40236x", low="4023602080000000000", high="4023609999999999999")], [])
+    assert codes(plan) == ["ADD-E04"]
+
+
+def test_blocking_findings_carry_their_code_and_the_row():
+    plan = add.plan_add([file_row("402360", abi=""), file_row("402361", low="4023610000000000000x")], [])
+    assert [(f.row, f.code) for f in plan.findings if f.level == "error"] == [(2, "ADD-E06"), (3, "ADD-E07")]
+
+
+def test_numeric_looking_range_is_an_error():
     plan = add.plan_add([file_row("402360", low="402360.0")], [])
-    assert plan.has_errors
+    assert "ADD-E07" in codes(plan)
 
 
 def test_non_digit_bin_and_empty_abi_are_errors():
-    assert add.plan_add([file_row("40236x")], []).has_errors
-    assert add.plan_add([file_row("402360", abi="")], []).has_errors
+    bad_bin = file_row("40236x", low="4023600000000000000", high="4023609999999999999")
+    assert codes(add.plan_add([bad_bin], [])) == ["ADD-E04"]
+    assert codes(add.plan_add([file_row("402360", abi="")], [])) == ["ADD-E06"]
 
 
 def test_missing_columns_is_an_error():
     plan = add.plan_add([{"BIN": "402360"}], [])
-    assert plan.has_errors
+    assert codes(plan) == ["ADD-E02"]
 
 
-def test_more_than_six_significant_digits_warns_but_inserts():
-    plan = add.plan_add([file_row("401820", low="4018202080000000000", high="4018202089999999999")], [])
-    assert len(plan.to_insert) == 1 and not plan.has_errors
-    assert any(f.level == "warning" for f in plan.findings)
+def test_overlap_with_other_rows_is_a_warning_and_the_row_is_inserted():
+    current = [existing("402399", "36081", "402399", "402399")]
+    plan = add.plan_add([file_row("402360", low="4023000000000000000", high="4023999999999999999")], current)
+    assert warning_codes(plan) == ["ADD-W02"] and not plan.has_errors and len(plan.to_insert) == 1
+    assert "36081" in messages(plan.findings)
 
 
 def test_blank_bin_rows_are_ignored_and_header_only_is_noop():
@@ -192,6 +268,7 @@ def test_real_xlsx_with_numeric_cells_is_rejected_not_silently_converted(tmp_pat
     with pytest.raises(ValueError) as error:
         add.read_excel_rows(path)
     message = str(error.value)
+    assert error.value.code == "ADD-E03"
     assert "Text" in message and "row 2" in message
     for column in ("BIN", "ABI", "LOW_RANGE", "HIGH_RANGE"):
         assert column in message
@@ -227,8 +304,9 @@ def test_header_only_excel_with_wrong_columns_is_rejected(tmp_path):
     import pandas as pd
     path = tmp_path / "wrong.xlsx"
     pd.DataFrame(columns=["BIN", "SOMETHING"]).to_excel(path, index=False)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         add.read_excel_rows(str(path))
+    assert error.value.code == "ADD-E02"
 
 
 def test_overlap_check_is_numeric_like_the_calculator():
@@ -236,7 +314,7 @@ def test_overlap_check_is_numeric_like_the_calculator():
     current = [existing("999999", "11111", "9", "5", rk="legacy")]
     current[0]["LOW_RANGE"], current[0]["HIGH_RANGE"] = "9", "5000000000000000000"
     plan = add.plan_add([file_row("402360")], current)
-    assert plan.to_insert == [] and "11111" in messages(plan.skipped)
+    assert codes(plan) == ["ADD-E12"] and "11111" in messages(plan.findings)
 
 
 def test_range_above_long_max_blocks_the_file():
@@ -255,6 +333,7 @@ def test_product_category_outside_pcdr_is_a_warning_and_is_stored_as_given():
     assert plan.to_insert[0]["PRODUCT_CATEGORY"] == "DEBIT" and not plan.has_errors
     (finding,) = [f for f in plan.findings if "PRODUCT_CATEGORY" in f.message]
     assert finding.level == "warning" and finding.row == 2 and "DEBIT" in finding.message
+    assert finding.code == "ADD-W01"
 
 
 def test_empty_product_category_is_a_warning_and_stored_as_empty_string():

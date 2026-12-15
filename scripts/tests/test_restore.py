@@ -142,7 +142,7 @@ def test_verify_reports_mismatch():
 
 def test_warnings_are_summarised_not_one_per_row():
     many = [ent(str(i), "1", LOW_RANGE="4018202080000000000", HIGH_RANGE="4018202089999999999") for i in range(50)]
-    findings = restore.summarize_warnings(backup_rows(*many, ent("ok", "1", LOW_RANGE="4023610000000000000", HIGH_RANGE="4023619999999999999")))
+    findings = restore.summarize_warnings(backup_rows(*many, ent("402361", "1", LOW_RANGE="4023610000000000000", HIGH_RANGE="4023619999999999999")))
     assert len(findings) == 1 and findings[0].level == "warning" and "50" in findings[0].message
     assert restore.summarize_warnings([]) == []
 
@@ -177,3 +177,22 @@ def test_backup_at_exactly_long_max_is_fine():
     row = ent("a", "1", LOW_RANGE="9223372036854775000", HIGH_RANGE="9223372036854775807")
     assert restore.check_long_limit(backup_rows(row)) == []
     assert restore.check_long_limit([]) == []
+
+
+def test_blocking_and_warning_findings_carry_restore_codes():
+    (blocked,) = restore.check_long_limit(backup_rows(ent("401820", "1", HIGH_RANGE="9300000000000000000")))
+    assert blocked.level == "error" and blocked.code == "RST-E04"
+    (warned,) = restore.summarize_warnings(backup_rows(ent("401820", "1", LOW_RANGE="4018202080000000000")))
+    assert warned.level == "warning" and warned.code == "RST-W01"
+
+
+def test_precision_warning_follows_the_bin_length_and_ignores_non_numeric_keys():
+    precise = dict(LOW_RANGE="4018202100000000000", HIGH_RANGE="4018202199999999999")
+    assert restore.summarize_warnings(backup_rows(ent("40182021", "1", **precise))) == []  # 8-digit BIN: fine
+    assert len(restore.summarize_warnings(backup_rows(ent("4018", "1", **precise)))) == 1
+    assert restore.summarize_warnings(backup_rows(ent("not-a-bin", "1", **precise))) == []
+    ends_with_0_and_9 = backup_rows(ent("402360", "1", LOW_RANGE="4023600000000000000", HIGH_RANGE="4023609999999999999"),
+                                    ent("370249", "1", LOW_RANGE="3702490000000000000", HIGH_RANGE="3702499999999999999"))
+    assert restore.summarize_warnings(ends_with_0_and_9) == []
+    legacy_short = backup_rows(ent("10306", "1", LOW_RANGE="1030600000000001", HIGH_RANGE="1030699999999999"))
+    assert len(restore.summarize_warnings(legacy_short)) == 1  # the 16-char rows of production are odd: reported

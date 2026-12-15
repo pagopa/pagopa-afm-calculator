@@ -1,5 +1,8 @@
 """``add``: insert the BINs of an Excel file, optionally replacing whole ABIs first.
 
+The file is atomic: if even one row cannot be inserted (a blocking check fails, see ``checks.py``)
+the whole file is rejected and nothing is planned, backed up or written.
+
 Flow: ``read_excel_rows`` -> ``plan_add`` (pure, simulates everything in memory against a
 snapshot of the table) -> ``apply_add`` (backup, then writes). The dry-run only plans.
 """
@@ -10,16 +13,15 @@ from typing import Optional
 from azure.core.exceptions import ResourceExistsError
 
 from .backup import create_backup
+from .checks import CheckFailed
 from .model import (
     Finding,
     entity_key,
     pad_bin,
-    pad_high,
-    pad_low,
     range_contains,
     ranges_overlap,
 )
-from .validation import check_range_columns, require_columns
+from .validation import check_bin_columns, check_range_columns, check_range_precision, require_columns
 
 # Values used in the table (and listed in the comment of the PSP template): P prepaid, C credit,
 # D debit, R revolving. Anything else is accepted but reported.
@@ -33,8 +35,7 @@ class AddPlan:
     to_insert: list[dict] = field(default_factory=list)
     insert_rows: list[int] = field(default_factory=list)   # spreadsheet line of each insert
     to_delete: list[dict] = field(default_factory=list)    # only with --update
-    skipped: list[Finding] = field(default_factory=list)   # rows not inserted, with the reason
-    findings: list[Finding] = field(default_factory=list)  # errors / warnings / info
+    findings: list[Finding] = field(default_factory=list)  # blocking errors / warnings
     abis_replaced: list[str] = field(default_factory=list)
 
     @property
@@ -52,6 +53,9 @@ class AddPlan:
 TEXT_ONLY_COLUMNS = ("BIN", "ABI", "LOW_RANGE", "HIGH_RANGE")
 
 
+ExcelReadError = CheckFailed  # the Excel cannot be used as input; ``.code`` says which check failed
+
+
 def _is_blank(value) -> bool:
     return value is None or (isinstance(value, float) and value != value)  # None or NaN
 
@@ -67,7 +71,7 @@ def read_excel_rows(path: str) -> list[dict]:
     frame = pd.read_excel(path, dtype=object)
     missing = [name for name in ADD_COLUMNS if name not in [str(c) for c in frame.columns]]
     if missing:
-        raise ValueError("Missing required column(s): %s" % ", ".join(missing))
+        raise ExcelReadError("ADD-E02", "Missing required column(s): %s" % ", ".join(missing))
 
     rows, problems = [], []
     for index, record in enumerate(frame.to_dict("records")):
@@ -89,7 +93,8 @@ def read_excel_rows(path: str) -> list[dict]:
             problems.append("row %d: %s" % (index + 2, ", ".join(bad)))
         rows.append(row)
     if problems:
-        raise ValueError(
+        raise ExcelReadError(
+            "ADD-E03",
             "Numeric cells found where text is required: %s. Excel stores numbers as floats and "
             "loses digits (and leading zeros): format these columns as Text and re-enter the "
             "values." % "; ".join(problems[:10]) + (" ..." if len(problems) > 10 else ""))
@@ -105,8 +110,11 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
 
     ``current`` is the table snapshot. The simulation reproduces the real run exactly:
     with ``update`` the rows of the replaced ABIs are removed from the working set BEFORE
-    the overlap check (they will be deleted before inserting), and every planned insert
-    joins the working set so later rows of the same file are checked against earlier ones.
+    the checks against the table (they will be deleted before inserting), and every planned
+    insert joins the working set so later rows of the same file are checked against earlier ones.
+
+    The file is atomic: when any blocking finding exists the plan is emptied (no insert, no
+    delete). Every blocking problem is still reported, so the operator fixes them in one go.
     """
     plan = AddPlan()
     if rows:
@@ -114,18 +122,11 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
         if plan.has_errors:
             return plan
 
-    # --- syntactic checks on the whole file: any error stops everything -------------
+    # --- checks that only need the file --------------------------------------------------
+    plan.findings += check_bin_columns(rows)
     plan.findings += check_range_columns(rows, "LOW_RANGE", "HIGH_RANGE", skip_if_empty="BIN")
-    for index, row in enumerate(rows):
-        if not _clean(row, "BIN"):
-            continue  # blank line in the spreadsheet
-        line = index + 2
-        if not _clean(row, "BIN").isdigit():
-            plan.findings.append(Finding("error", line, "BIN %r is not a plain digit string" % _clean(row, "BIN")))
-        if not _clean(row, "ABI"):
-            plan.findings.append(Finding("error", line, "ABI is empty"))
-    if plan.has_errors:
-        return plan
+    plan.findings += check_range_precision(rows)
+    broken_lines = {f.row for f in plan.findings if f.level == "error"}
 
     working = [dict(entity) for entity in current]
     if update:
@@ -136,23 +137,26 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
         working = [e for e in working if str(e.get("ABI", "")).strip() not in replaced]
 
     existing_keys = {entity_key(e) for e in working}
+    file_lines: dict[int, int] = {}  # id(entity planned from the file) -> its spreadsheet line
     for index, row in enumerate(rows):
         bin_ = _clean(row, "BIN")
-        if not bin_:
-            continue
         line = index + 2
+        if not bin_ or line in broken_lines:
+            continue  # blank line in the spreadsheet, or a row that already has its own error
         padded = pad_bin(bin_)
 
+        # --- checks against the table and the earlier rows of the file --------------------
         owners = [e for e in working if range_contains(e, padded)]
         if owners:
-            abis = sorted({str(e.get("ABI", "")) for e in owners})
-            plan.skipped.append(Finding(
-                "warning", line,
-                "BIN %s (padded %s) skipped: already inside an existing range (existing ABI: %s)"
-                % (bin_, padded, ", ".join(abis))))
+            where = sorted({"row %d of this file" % file_lines[id(e)] if id(e) in file_lines
+                            else "existing ABI %s" % str(e.get("ABI", "")) for e in owners})
+            plan.findings.append(Finding(
+                "error", line, "BIN %s (padded %s) is already inside an existing range (%s)"
+                % (bin_, padded, ", ".join(where)), "ADD-E12"))
             continue
         if (bin_, bin_) in existing_keys:
-            plan.skipped.append(Finding("warning", line, "BIN %s skipped: an entity with this key already exists" % bin_))
+            plan.findings.append(Finding(
+                "error", line, "BIN %s: a row with this key already exists in the table" % bin_, "ADD-E13"))
             continue
 
         category = _clean(row, "PRODUCT_CATEGORY")
@@ -161,15 +165,15 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
         if category not in PRODUCT_CATEGORIES:
             plan.findings.append(Finding(
                 "warning", line, "BIN %s: PRODUCT_CATEGORY %s is not one of %s (stored as given)"
-                % (bin_, "is empty" if not category else repr(category), "/".join(PRODUCT_CATEGORIES))))
+                % (bin_, "is empty" if not category else repr(category), "/".join(PRODUCT_CATEGORIES)), "ADD-W01"))
         entity = {
             "PartitionKey": bin_,
             "RowKey": bin_,
             "ISSUER_ID": _clean(row, "ABI"),
             "ABI": _clean(row, "ABI"),
             "CIRCUIT": _clean(row, "CIRCUIT"),
-            "HIGH_RANGE": pad_high(_clean(row, "HIGH_RANGE")),
-            "LOW_RANGE": pad_low(_clean(row, "LOW_RANGE")),
+            "HIGH_RANGE": _clean(row, "HIGH_RANGE"),
+            "LOW_RANGE": _clean(row, "LOW_RANGE"),
             "PRODUCT_CATEGORY": category,
             # AFM fails on missing properties, so these two are always written (empty if unknown).
             "PRODUCT_TYPE": _clean(row, "PRODUCT_TYPE"),
@@ -179,11 +183,17 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
         others = sorted({str(e.get("ABI", "")) for e in working if ranges_overlap(e, entity)})
         if others:
             plan.findings.append(Finding(
-                "warning", line, "BIN %s: the range overlaps existing rows of ABI %s" % (bin_, ", ".join(others))))
+                "warning", line, "BIN %s: the range overlaps existing rows of ABI %s" % (bin_, ", ".join(others)),
+                "ADD-W02"))
         plan.to_insert.append(entity)
         plan.insert_rows.append(line)
+        file_lines[id(entity)] = line
         working.append(entity)
         existing_keys.add((bin_, bin_))
+
+    if plan.has_errors:  # atomic file: one bad row and nothing is done
+        plan.to_insert, plan.insert_rows, plan.to_delete, plan.abis_replaced = [], [], [], []
+    plan.findings.sort(key=lambda f: (f.row is not None, f.row or 0))
     return plan
 
 

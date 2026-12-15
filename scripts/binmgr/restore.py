@@ -13,13 +13,11 @@ from typing import Optional
 from .backup import create_backup
 from .model import (
     LONG_MAX,
-    MAX_SIGNIFICANT_DIGITS,
     Finding,
+    columns_more_precise_than_bin,
     entity_key,
     pad_high,
     pad_low,
-    significant_digits_high,
-    significant_digits_low,
     to_number,
 )
 from .tableio import apply_operations, delete_op, read_snapshot, upsert_op
@@ -67,25 +65,25 @@ def compute_restore_diff(current: Sequence[dict], backup_rows: Sequence[dict]) -
 
 
 def summarize_warnings(backup_rows: Sequence[dict]) -> list[Finding]:
-    """One warning with a count (and a few examples) for rows with > 6 significant digits.
+    """One warning with a count (and a few examples) for rows whose range is more precise than their BIN.
 
-    Legacy production data has ~1800 such rows, so a warning per row would drown the report.
+    The BIN of a row is its ``PartitionKey`` (rows with a non-numeric key are skipped). Legacy
+    production data has ~1800 such rows, so a warning per row would drown the report.
     """
     offenders = []
     for row in backup_rows:
-        low, high = str(row.get("LOW_RANGE", "")), str(row.get("HIGH_RANGE", ""))
-        if not (low.isdigit() and high.isdigit()):
+        bin_, low, high = str(row.get("PartitionKey", "")), str(row.get("LOW_RANGE", "")), str(row.get("HIGH_RANGE", ""))
+        if not (bin_.isdigit() and bin_.isascii() and low.isdigit() and high.isdigit()):
             continue
-        if (significant_digits_low(pad_low(low)) > MAX_SIGNIFICANT_DIGITS
-                or significant_digits_high(pad_high(high)) > MAX_SIGNIFICANT_DIGITS):
+        if columns_more_precise_than_bin(bin_, pad_low(low), pad_high(high)):
             offenders.append(row)
     if not offenders:
         return []
     examples = ", ".join("%s/%s" % entity_key(r) for r in offenders[:5])
     return [Finding("warning", None,
-                    "%d row(s) of the backup have a range with more than %d significant digits "
-                    "(AFM can never match them). Examples: %s"
-                    % (len(offenders), MAX_SIGNIFICANT_DIGITS, examples))]
+                    "%d row(s) of the backup have a range more precise than their BIN, "
+                    "so AFM can never match them (%s). Examples: %s"
+                    % (len(offenders), "digits after the first len(BIN) ones must be padding", examples), "RST-W01")]
 
 
 def check_long_limit(backup_rows: Sequence[dict]) -> list[Finding]:
@@ -101,7 +99,7 @@ def check_long_limit(backup_rows: Sequence[dict]) -> list[Finding]:
     examples = ", ".join("%s/%s" % entity_key(r) for r in offenders[:5])
     return [Finding("error", None,
                     "%d row(s) of the backup have a range above Java Long.MAX_VALUE (%d): afm-calculator could not "
-                    "load the table. Examples: %s" % (len(offenders), LONG_MAX, examples))]
+                    "load the table. Examples: %s" % (len(offenders), LONG_MAX, examples), "RST-E04")]
 
 
 def apply_restore(table_client, container_client, table_name: str, diff: RestoreDiff, label: str = "",

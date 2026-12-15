@@ -213,3 +213,30 @@ def test_get_container_client_fails_when_the_container_is_missing_and_never_crea
         backup.get_container_client("cs", "bin-table-backups")
     assert "bin-table-backups" in str(error.value) and "does not exist" in str(error.value)
     assert service.created is False
+
+
+def test_backup_errors_carry_the_restore_codes():
+    for data in (b"ABI\n1\n", b"PartitionKey,RowKey,ABI\na,1,x\na,1,y\n", b"\xff\xfe"):
+        with pytest.raises(backup.BackupError) as error:
+            backup.parse_rows(data)
+        assert error.value.code == "RST-E03"
+    container = FakeContainerClient()
+    table = FakeTableClient([entity("a", "1")])
+    info = backup.create_backup(table, container, TABLE, "manual", now=utc(2026, 12, 9, 10))
+    data, meta = container.blobs[info.blob_name]
+    container.blobs[info.blob_name] = (data.replace(b"01030", b"99999"), meta)
+    with pytest.raises(backup.BackupIntegrityError) as tampered:
+        backup.download_backup(container, backup.list_backups(container, TABLE)[0])
+    assert tampered.value.code == "RST-E02"
+    container.blobs[info.blob_name] = (data, dict(meta, row_count="5"))
+    with pytest.raises(backup.BackupIntegrityError) as counted:
+        backup.download_backup(container, backup.list_backups(container, TABLE)[0])
+    assert counted.value.code == "RST-E02"
+
+
+def test_missing_integrity_metadata_warning_has_its_code():
+    container = FakeContainerClient()
+    container.upload_blob(TABLE + "/20261201T000000Z_manual.csv", backup.serialize_rows([entity("a", "1")]))
+    (info,) = backup.list_backups(container, TABLE)
+    _, findings = backup.download_backup(container, info)
+    assert [f.code for f in findings] == ["RST-W02"]

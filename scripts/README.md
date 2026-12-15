@@ -65,7 +65,7 @@ mai un valore nullo: afm-calculator andrebbe in errore):
 | `ABI` | PSP emittente |
 | `ISSUER_ID` | Identificativo dell'emittente (nelle righe inserite da `add` coincide con l'ABI) |
 | `CIRCUIT` | Circuito (VISA, MASTERCARD, …) |
-| `LOW_RANGE`, `HIGH_RANGE` | Limiti del range: numeri di 19 cifre, al massimo `9223372036854775807` |
+| `LOW_RANGE`, `HIGH_RANGE` | Limiti del range: numeri di **esattamente 19 cifre**, al massimo `9223372036854775807` |
 | `PRODUCT_CATEGORY`, `PRODUCT_TYPE`, `PRODUCT_CODE` | Informazioni sul prodotto |
 
 > 🕒 **Cache.** afm-calculator carica la tabella in cache (scade ogni 12 ore). Una modifica diventa
@@ -201,22 +201,27 @@ Opzioni comuni ai comandi che usano la tabella:
 `add --env ENV --excel-file FILE [--update] [--label ...] [--dry-run] [--yes]`
 
 Legge l'Excel (colonne `BIN`, `ABI`, `CIRCUIT`, `HIGH_RANGE`, `LOW_RANGE`, `PRODUCT_CATEGORY`; opzionali
-`PRODUCT_TYPE` e `PRODUCT_CODE`). Per ogni riga:
+`PRODUCT_TYPE` e `PRODUCT_CODE`) e lo controlla **per intero** prima di fare qualsiasi cosa.
 
-- i range vengono completati a 19 caratteri (`LOW_RANGE` con zeri, `HIGH_RANGE` con nove);
-- se il BIN (con zeri a destra fino a 19 caratteri) **è già compreso in un range esistente**, la riga viene
-  **saltata** (non inserita) e viene indicato l'ABI proprietario;
-- se invece il BIN è libero ma il **range** della riga (da `LOW_RANGE` a `HIGH_RANGE`) si sovrappone a righe esistenti, la riga
-  **viene inserita** e compare un avviso con gli ABI coinvolti. Attenzione: se per uno stesso BIN esistono righe con ABI diversi il
+> 🔒 **Il file è atomico.** Se anche una sola riga non è idonea all'inserimento (un controllo **bloccante** fallisce) l'intero file
+> viene rifiutato: exit 2, nessun backup, nessuna scrittura, anche con `--dry-run`. Il piano elenca **tutti** i problemi insieme,
+> ognuno con il suo codice (`ADD-E..`), così puoi correggere il file in un colpo solo. Tutti i controlli, con esempi, sono in
+> [Controlli di `add`](#controlli-di-add-bloccanti-e-avvisi).
+
+Se il file è valido, per ogni riga:
+
+- `LOW_RANGE` e `HIGH_RANGE` vengono scritti **esattamente come nel file** (devono già avere 19 cifre: non vengono più completati);
+- se il BIN è libero ma il **range** della riga (da `LOW_RANGE` a `HIGH_RANGE`) si sovrappone a righe esistenti, la riga
+  **viene inserita** e compare l'avviso `ADD-W02` con gli ABI coinvolti. Attenzione: se per uno stesso BIN esistono righe con ABI diversi il
   calculator scarta il risultato (vedi sopra), quindi controlla sempre questi avvisi prima di confermare;
 - nella colonna `PRODUCT_CATEGORY` del modulo i PSP possono scrivere `D - Debito`: nella tabella si salva solo il testo prima del
   primo trattino (`D`). I valori ammessi dal modulo sono `P` (Prepagata), `C` (Credito), `D` (Debito), `R` (Revolving);
-  qualsiasi altro valore, o la cella vuota, viene salvato com'è ma genera un avviso;
+  qualsiasi altro valore, o la cella vuota, viene salvato com'è ma genera l'avviso `ADD-W01`;
 - vengono sempre scritte tutte le colonne; `PRODUCT_TYPE` e `PRODUCT_CODE` sono `""` se non presenti nel file.
 
 Con `--update`, prima degli inserimenti vengono eliminate **tutte le righe degli ABI presenti nel file**. Se una
-cancellazione fallisce, il comando si ferma **prima di inserire qualsiasi riga**. Il controllo di sovrapposizione
-tiene conto delle righe che stanno per essere cancellate.
+cancellazione fallisce, il comando si ferma **prima di inserire qualsiasi riga**. I controlli contro la tabella (`ADD-E12`, `ADD-E13`)
+tengono conto delle righe che stanno per essere cancellate.
 
 ### `migrate`
 
@@ -287,35 +292,131 @@ python3 -m binmgr cache-refresh --env uat
 
 ## Regole di validazione
 
-Le regole sono applicate sull'intero file **prima** di scrivere qualsiasi cosa.
+Le regole sono applicate sull'intero file **prima** di scrivere qualsiasi cosa. Ogni controllo ha un **codice** che compare uguale nel piano
+e in questa sezione: `ADD-…` per `add`, `MIG-…` per `migrate`, `RST-…` per `restore` (`E` = bloccante, `W` = avviso).
+Cercando il codice del messaggio in questa pagina si trova la regola, il motivo e un esempio.
 
-**Bloccano l'operazione** (codice di uscita 2, nessuna scrittura, anche con `--dry-run`):
+### Controlli di `add`: bloccanti e avvisi
 
-| Regola | Esempio non valido |
-|---|---|
-| Mancano colonne obbligatorie | file senza `ABI` |
-| `ABI` vuoto | riga senza ABI |
-| Celle **numeriche** nelle colonne `BIN`, `ABI`, `LOW_RANGE`, `HIGH_RANGE` | Excel salva i numeri come decimali e perde cifre (`4023609999999999999` diventa `4023610000000000000`) e zeri iniziali (`07601` diventa `7601`): le colonne vanno formattate come **Testo** e i valori reinseriti |
-| `LOW_RANGE`/`HIGH_RANGE`/`BIN` non composti da sole cifre | `402360.0`, `4.0236e+18`, `40236x` |
-| `LOW_RANGE`/`HIGH_RANGE` più lunghi di 19 caratteri | `40236000000000000000` |
-| `LOW_RANGE`/`HIGH_RANGE` maggiori di `9223372036854775807`, sia in `add` (sul valore del file **dopo** il riempimento a 19 cifre) sia in `restore` (sulle righe del backup) | `9300000000000000000`, oppure un `HIGH_RANGE` `92337` che diventa `9233799999999999999`. Il calculator non riuscirebbe a leggere la tabella: in `add` il file viene rifiutato, in `restore` il backup non viene ripristinato. In entrambi i casi non si scrive nulla |
-| `LOW_RANGE` maggiore di `HIGH_RANGE` | `4023619...` / `4023609...` |
+Nel piano ogni messaggio ha il formato `ERROR [ADD-E08] row 3: ...` oppure `WARNING [ADD-W01] row 5: ...`: il codice
+è lo stesso delle tabelle qui sotto, e `row` è la riga di Excel (intestazione = riga 1).
 
-**Solo avviso** (non bloccano mai):
+#### 🛑 Controlli bloccanti
 
-| Avviso | Perché |
-|---|---|
-| Più di **6 cifre significative** nel range | afm-calculator riceve al massimo 6 cifre della carta, quindi un range più fine non può mai corrispondere |
-| Il range di una nuova riga si sovrappone a righe esistenti | il BIN della riga è libero, quindi la riga **viene inserita**, ma il suo range tocca altre righe: l'avviso riporta gli ABI coinvolti |
-| `PRODUCT_CATEGORY` (dopo il taglio al trattino) diverso da `P`, `C`, `D`, `R`, oppure vuoto (solo `add`) | il valore viene salvato così com'è (vuoto = `""`), ma nella tabella di produzione la categoria è quasi sempre una di queste lettere. Esempio: `DEBIT` nel file di un PSP finirebbe in tabella come `DEBIT` e non come `D` |
+**Se uno solo fallisce, l'intero file viene rifiutato** (exit 2, nessun backup, nessuna scrittura, anche con `--dry-run`).
+Le righe con `BIN` vuoto sono ignorate.
 
-Le **cifre significative** si contano sul valore completato a 19 caratteri: per `LOW_RANGE` sono le cifre che restano
-togliendo gli zeri finali, per `HIGH_RANGE` togliendo i nove finali. Esempio: `LOW_RANGE 4018202080000000000` ha 9 cifre significative → avviso.
+| Codice | Controllo | Esempio non valido |
+|---|---|---|
+| `ADD-E01` | Il file non è leggibile o non è un Excel valido | file danneggiato, estensione sbagliata |
+| `ADD-E02` | Mancano colonne obbligatorie | file senza `ABI` |
+| `ADD-E03` | Celle **numeriche** (non testo) in `BIN`, `ABI`, `LOW_RANGE`, `HIGH_RANGE` | Excel salva i numeri come decimali e perde cifre (`4023609999999999999` diventa `4023610000000000000`) e zeri iniziali (`07601` diventa `7601`): formattare le colonne come **Testo** e reinserire i valori. Il messaggio elenca le prime 10 righe coinvolte |
+| `ADD-E04` | `BIN` non composto da sole cifre | `40236x` |
+| `ADD-E05` | `BIN` più lungo di **8 cifre** | `402360123` |
+| `ADD-E06` | `ABI` vuoto | riga senza ABI |
+| `ADD-E07` | `LOW_RANGE`/`HIGH_RANGE` vuoti o non composti da sole cifre | `402360.0`, `4.0236e+18` |
+| `ADD-E08` | `LOW_RANGE`/`HIGH_RANGE` **non lunghi esattamente 19 caratteri** (né più corti né più lunghi: non vengono più completati) | `402360` oppure `40236000000000000000` |
+| `ADD-E09` | `LOW_RANGE`/`HIGH_RANGE` maggiori di `9223372036854775807` (il calculator non riuscirebbe a leggere la tabella) | `9300000000000000000` |
+| `ADD-E10` | `LOW_RANGE` maggiore di `HIGH_RANGE` | `4023619999999999999` / `4023609999999999999` |
+| `ADD-E11` | Il range ha **più cifre significative della lunghezza del BIN**: dopo le prime `len(BIN)` cifre `LOW_RANGE` può avere solo `0` e `HIGH_RANGE` solo `9` (vedi sotto) | BIN `401820` con `LOW_RANGE 4018202080000000000` |
+| `ADD-E12` | Il BIN (esteso a 19 cifre con zeri) è **già compreso in un range esistente**: nella tabella oppure in una riga precedente dello stesso file. Il messaggio indica l'ABI proprietario o la riga del file | BIN già presente nella tabella; stesso BIN due volte nel file |
+| `ADD-E13` | Esiste già una riga con la **stessa chiave** (`PartitionKey` e `RowKey` uguali al BIN) | BIN già in tabella con un range che non lo contiene |
 
-> Nella tabella di produzione esistono già righe con più di 6 cifre significative (e 3 righe con range di 16 caratteri).
-> Il controllo vale per i file in ingresso; il restore le riproduce così come sono, segnalandole con un unico avviso riassuntivo.
+**Come funziona `ADD-E11`.** afm-calculator conosce solo le prime cifre della carta (pari alla lunghezza del BIN) e completa
+il resto con zeri; un range più preciso del BIN non potrebbe mai corrispondere. Il controllo guarda cosa c'è **dopo** la posizione
+`len(BIN)`: solo padding (`0` nel `LOW_RANGE`, `9` nell'`HIGH_RANGE`). Non si contano le cifre senza zeri/nove finali, altrimenti
+verrebbero scartati a torto i BIN che finiscono con `0` o `9`.
 
-**Non bloccano ma vengono riportate come "saltate"**: BIN già compreso in un range esistente, chiave già esistente.
+| BIN | `LOW_RANGE` | `HIGH_RANGE` | Esito |
+|---|---|---|---|
+| `402360` | `4023600000000000000` | `4023609999999999999` | ok |
+| `370249` | `3702490000000000000` | `3702499999999999999` | ok (lo `0` e il `9` finali sono del BIN) |
+| `370000` | `3700000000000000000` | `3702459999999999999` | ok (un range più largo del BIN va bene) |
+| `401820` | `4018202080000000000` | `4018202089999999999` | **`ADD-E11`** (dopo le prime 6 cifre c'è `208`, non padding) |
+
+#### ⚠️ Avvisi (non bloccano mai)
+
+| Codice | Avviso | Perché |
+|---|---|---|
+| `ADD-W01` | `PRODUCT_CATEGORY` (dopo il taglio al trattino) diverso da `P`, `C`, `D`, `R`, oppure vuoto | il valore viene salvato così com'è (vuoto = `""`), ma nella tabella di produzione la categoria è quasi sempre una di queste lettere. Esempio: `DEBIT` finirebbe in tabella come `DEBIT` e non come `D` |
+| `ADD-W02` | Il BIN è libero ma il range della nuova riga si sovrappone a righe esistenti di altri ABI | la riga **viene inserita**; l'avviso riporta gli ABI coinvolti. Se per uno stesso BIN esistono ABI diversi il calculator scarta il risultato: verificare prima di confermare |
+
+#### Esempio di piano con errori
+
+```text
+=== Plan: add BINs ===
+
+Rows to insert: 0
+
+Blocking errors: 4 (the whole file is rejected, nothing is written)
+  ERROR [ADD-E12] row 2: BIN 402360 (padded 4023600000000000000) is already inside an existing range (existing ABI 36081)
+  ERROR [ADD-E08] row 3: LOW_RANGE '402361' has 6 characters: it must have exactly 19
+  ERROR [ADD-E11] row 4: LOW_RANGE 4018202080000000000 is more precise than BIN 401820: after its first 6 digit(s) only '0' is allowed (padding)
+  ERROR [ADD-E11] row 4: HIGH_RANGE 4018202089999999999 is more precise than BIN 401820: after its first 6 digit(s) only '9' is allowed (padding)
+  Summary: ADD-E08 x1, ADD-E11 x2, ADD-E12 x1
+
+Warnings: 1
+  WARNING [ADD-W01] row 5: BIN 402362: PRODUCT_CATEGORY 'DEBIT' is not one of P/C/D/R (stored as given)
+  Summary: ADD-W01 x1
+```
+
+> Nella tabella di produzione esistono già righe che non rispetterebbero questi controlli (per esempio 1777 righe su 2297 hanno
+> range più precisi del BIN, e 3 righe hanno range di 16 caratteri). I controlli valgono solo per i file in ingresso di `add`:
+> la tabella esistente non viene toccata e `restore` la riproduce così com'è.
+
+### Controlli di `migrate`
+
+Anche qui ogni messaggio del piano ha il suo codice (`ERROR [MIG-E04] row 3: ...`, `WARNING [MIG-W05] row 2: ...`). Le sezioni del
+piano che non sono messaggi (BIN non trovati, ABI diverso, eventi di range) riportano il codice nel titolo, per esempio
+`BINs not found [MIG-W01]: 2`; per `MIG-W04` il titolo è `BINs outside their own range or covered by other rows [MIG-W04]: 3`.
+
+#### 🛑 Controlli bloccanti
+
+**Se uno solo fallisce, nessuna riga viene scritta** (exit 2, anche con `--dry-run`). Tutte le righe non valide vengono riportate insieme.
+
+| Codice | Controllo | Esempio non valido |
+|---|---|---|
+| `MIG-E01` | Il CSV non è leggibile | file inesistente, codifica non valida |
+| `MIG-E02` | Mancano colonne obbligatorie (`BIN`, `ABI_FROM`, `ABI_TO`) | CSV senza `ABI_TO` |
+| `MIG-E03` | `BIN`, `ABI_FROM` o `ABI_TO` vuoti | `402360;;07601` |
+| `MIG-E04` | `BIN` non composto da sole cifre, oppure più lungo di **8 cifre** | `40236x`, `402360123` |
+
+#### ⚠️ Avvisi (non bloccano mai)
+
+| Codice | Avviso | Cosa succede |
+|---|---|---|
+| `MIG-W01` | Il BIN non è in tabella | non c'è nulla da aggiornare; è elencato in `BINs not found` |
+| `MIG-W02` | L'ABI della riga è diverso da `ABI_FROM` (anche solo per lo zero iniziale) | la riga **non viene toccata**; è elencata in `ABI_FROM mismatch` |
+| `MIG-W03` | Il BIN è condiviso da più righe (stessa `PartitionKey`) | **ogni** riga con `ABI_FROM` viene aggiornata; l'avviso dice quante |
+| `MIG-W04` | **BIN fuori dal proprio range o coperto anche da altre righe**: il BIN (esteso a 19 cifre) non cade nel range della riga che si sta aggiornando (`NOT inside the range of the row being updated`), oppure cade anche nel range di altre righe (`also covered by ...`, con ABI e range). Sezione del piano: `BINs outside their own range or covered by other rows` | solo informativo: `migrate` non modifica mai i range, ma se altre righe con ABI diverso coprono il BIN il calculator scarta il risultato. Il conteggio è per BIN |
+| `MIG-W05` | Un range della riga è **più preciso del BIN**: dopo le prime `len(BIN)` cifre `LOW_RANGE` ha cifre diverse da `0` o `HIGH_RANGE` diverse da `9` (stessa regola di `ADD-E11`, ma qui solo avviso) | la riga viene aggiornata comunque |
+
+### Controlli di `restore`
+
+Il restore non applica i controlli di `add`: la tabella di produzione contiene righe che non li rispetterebbero (range di 16 caratteri,
+range più precisi del BIN) e il restore deve poterle riportare esattamente com'erano.
+
+#### 🛑 Controlli bloccanti
+
+**Se uno solo fallisce, la tabella non viene toccata** (nessun backup `pre-restore`, nessuna scrittura).
+
+| Codice | Controllo | Uscita |
+|---|---|---|
+| `RST-E01` | Non esiste un backup con il nome indicato in `--backup` | exit 1 |
+| `RST-E02` | Il backup non corrisponde al `sha256` o al numero di righe salvati alla sua creazione (file modificato o corrotto) | exit 1, prima del piano |
+| `RST-E03` | Il backup non è scaricabile o è malformato: codifica non valida, header senza `PartitionKey`/`RowKey`, coppie `PartitionKey`/`RowKey` duplicate | exit 1, prima del piano |
+| `RST-E04` | `LOW_RANGE` o `HIGH_RANGE` del backup maggiori di `9223372036854775807` (il calculator non riuscirebbe a leggere la tabella) | exit 2, anche con `--dry-run`, dopo aver mostrato il piano |
+
+#### ⚠️ Avvisi (non bloccano mai)
+
+| Codice | Avviso | Cosa succede |
+|---|---|---|
+| `RST-W01` | Righe del backup con un range **più preciso del BIN** (il BIN è la `PartitionKey`; stessa regola di `ADD-E11`, ma qui solo avviso; le righe con `PartitionKey` non numerica sono ignorate) | un unico avviso riassuntivo con il conteggio e i primi esempi (nel backup di produzione sono ~1800 righe su 2297) |
+| `RST-W02` | Il backup non ha i metadati di integrità (caricato a mano) | il controllo `sha256`/numero di righe viene saltato |
+
+> I **fallimenti in scrittura** (errori di Azure, un aggiornamento che fallisce, la verifica finale del restore che trova righe diverse dal
+> backup) sono errori di esecuzione e non hanno un codice: il comando esce con exit 1 e il backup caricato prima delle scritture
+> è il punto di ritorno.
 
 ## Backup: formato, nomi, etichette
 
@@ -350,8 +451,10 @@ Se il restore si interrompe a metà, **rilancia lo stesso comando**: l'operazion
 
 ## Come leggere i report e i codici di uscita
 
-Ogni comando che modifica stampa prima un **piano** (righe da inserire/aggiornare/eliminare, righe saltate con il motivo, avvisi ed errori;
-i numeri di riga sono quelli di Excel/CSV, intestazione = riga 1) e poi, se confermi, l'esito.
+Ogni comando che modifica stampa prima un **piano** (righe da inserire/aggiornare/eliminare, errori bloccanti e avvisi;
+i numeri di riga sono quelli di Excel/CSV, intestazione = riga 1) e poi, se confermi, l'esito. Ogni errore e ogni avviso inizia con il codice
+del controllo (`ERROR [ADD-E08] ...`, `WARNING [MIG-W05] ...`, `ERROR [RST-E04] ...`), descritto in [Regole di validazione](#regole-di-validazione).
+Il piano ha un blocco **Blocking errors** e un blocco **Warnings**, ciascuno chiuso da un riepilogo per codice (`Summary: ADD-E08 x2, ADD-E12 x1`).
 
 | Codice | Significato |
 |---|---|
@@ -394,12 +497,16 @@ Cambiamenti di comportamento da conoscere:
 - il backup viene caricato su blob container; se non si riesce a caricarlo non si scrive. Il nome del backup viene stampato prima di
   qualsiasi scrittura, così se un'operazione si interrompe sai quale file usare per tornare indietro;
 - `migrate` valida **l'intero CSV prima di scrivere**: se anche una sola riga non è valida (campi mancanti, BIN non numerico o più lungo di
-  19 caratteri) le segnala tutte insieme, esce con exit 2 e **non scrive nulla**, nemmeno per le righe valide. Così la tabella non resta mai
+  8 cifre, `MIG-E01`…`MIG-E04`) le segnala tutte insieme, esce con exit 2 e **non scrive nulla**, nemmeno per le righe valide. Così la tabella non resta mai
   a metà strada, con una parte dei BIN migrata e il resto no (il vecchio script processava le righe valide e saltava le altre);
 - `cache-refresh` richiede la subscription key di API Management (`AFM_CALCULATOR_SUBSCRIPTION_KEY`);
 - `--env` è obbligatorio, e prima di scrivere viene chiesta conferma (salvo `--yes`);
 - `add` scrive sempre tutte le colonne (anche `PRODUCT_TYPE` e `PRODUCT_CODE`, vuote se assenti);
-- nuovi controlli: celle numeriche, `LOW_RANGE` > `HIGH_RANGE`, cifre significative (avviso);
+- `add` rifiuta l'**intero file** se anche una sola riga non è idonea: prima le righe con BIN già coperto da un range esistente o con chiave
+  già presente venivano saltate con un avviso e il resto inserito. Ora sono errori bloccanti (`ADD-E12`, `ADD-E13`);
+- `add` non completa più i range: `LOW_RANGE` e `HIGH_RANGE` devono avere **esattamente 19 caratteri** (`ADD-E08`), il `BIN` al massimo 8 cifre
+  (`ADD-E05`) e i range non possono essere più precisi del BIN (`ADD-E11`, che sostituisce l'avviso sulle 6 cifre significative);
+- nuovi controlli: celle numeriche, `LOW_RANGE` > `HIGH_RANGE`, valori oltre `Long.MAX_VALUE`;
 - i messaggi di log e di report sono in inglese.
 
 ## Risoluzione dei problemi
@@ -409,10 +516,13 @@ Cambiamenti di comportamento da conoscere:
 | `Environment variable AZURE_STORAGE_CONNECTION_STRING is not set` | Variabile non impostata **in questa shell** (vedi [Credenziali](#credenziali-e-ambienti)) |
 | Exit 1 con "no terminal available for confirmation" | Eseguito senza terminale: aggiungere `--yes` |
 | Exit 2 con `Numeric cells found where text is required` | Alcune celle sono numeriche: formattare `BIN`, `ABI`, `LOW_RANGE`, `HIGH_RANGE` come **Testo** e reinserire i valori (l'errore indica riga e colonne) |
-| Exit 2 con `is not a plain digit string` | Il valore contiene caratteri non numerici (`402360.0`, `4.0236e+18`, spazi interni, lettere) |
+| Exit 2 con `is not a plain digit string` (`ADD-E04`/`ADD-E07`) | Il valore contiene caratteri non numerici (`402360.0`, `4.0236e+18`, spazi interni, lettere) |
+| Exit 2 con `ADD-E08` (`has N characters: it must have exactly 19`) | `LOW_RANGE`/`HIGH_RANGE` devono avere 19 cifre: completarli nel file (zeri a destra per il `LOW_RANGE`, nove per l'`HIGH_RANGE`) |
+| Exit 2 con `ADD-E11` (`is more precise than BIN`) | Dopo le prime cifre pari alla lunghezza del BIN il range ha cifre che non sono padding: il range va riportato alla precisione del BIN (vedi [Controlli di `add`](#controlli-di-add-bloccanti-e-avvisi)) |
 | `Backup container 'bin-table-backups' does not exist ...` | Il container dei backup non esiste nello storage account: verificare di usare la connection string dell'ambiente giusto, oppure farlo creare dall'infrastruttura (Terraform). `binmgr` non lo crea mai |
 | `Backup failed: ...` | Il backup non è stato caricato e non è stato scritto nulla: verificare credenziali e permessi sul container |
-| Il BIN risulta "saltato: già compreso in un range" | Esiste già un range che lo contiene; il report indica l'ABI proprietario. Per sostituire un PSP usare `--update` |
+| Exit 2 con `ADD-E12` (`is already inside an existing range`) | Esiste già un range che contiene il BIN (nella tabella o in una riga precedente del file); il messaggio indica l'ABI proprietario o la riga. Togliere il BIN dal file, oppure, per sostituire un PSP, usare `--update` |
+| Exit 2 con `ADD-E13` (`a row with this key already exists`) | Esiste già una riga con `PartitionKey` e `RowKey` uguali al BIN: togliere il BIN dal file o usare `--update` |
 | Restore: `sha256 mismatch` / `row count mismatch` | Il file del backup non è quello originale: scegliere un altro backup |
 | `Environment variable AFM_CALCULATOR_SUBSCRIPTION_KEY is not set` | `cache-refresh` richiede la subscription key di API Management: impostarla nella shell (vedi [Credenziali](#credenziali-e-ambienti)) |
 | `Cache refresh failed: HTTP 401/403` | Subscription key errata, scaduta o di un altro ambiente |
@@ -426,7 +536,8 @@ Struttura del package `binmgr/` (ogni modulo ha una responsabilità sola e comme
 |---|---|
 | `cli.py` | argparse, sottocomandi, conferma, dry-run, codici di uscita |
 | `config.py` | ambienti, nomi tabella, credenziali, codici di uscita |
-| `model.py` | padding, cifre significative, normalizzazione delle righe, `Finding` |
+| `model.py` | padding, precisione dei range rispetto al BIN, normalizzazione delle righe, `Finding` |
+| `checks.py` | catalogo dei codici dei controlli (`ADD-…`, `MIG-…`, `RST-…`), tenuto allineato al README da un test |
 | `validation.py` | controlli sintattici sui file in ingresso (funzioni pure) |
 | `tableio.py` | lettura snapshot e scritture a batch (max 100 operazioni per `PartitionKey`) |
 | `backup.py` | nomi, formato CSV, metadati, creazione/elenco/download dei backup |

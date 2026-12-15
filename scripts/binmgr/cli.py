@@ -140,13 +140,18 @@ def _print_outcome(findings: list[Finding]) -> int:
     return EXIT_ERROR if any(f.level == "error" for f in findings) else EXIT_OK
 
 
+def _code_prefix(error: Exception) -> str:
+    code = getattr(error, "code", None)
+    return "[%s] " % code if code else ""
+
+
 # --------------------------------------------------------------------------- commands
 def cmd_add(ctx: _Context) -> int:
     args = ctx.args
     try:
         rows = add.read_excel_rows(args.excel_file)
     except Exception as error:
-        _err("Cannot read %s: %s" % (args.excel_file, error))
+        _err("[%s] Cannot read %s: %s" % (getattr(error, "code", "ADD-E01"), args.excel_file, error))
         return EXIT_INVALID_INPUT
     plan = add.plan_add(rows, read_snapshot(ctx.table), update=args.update)
     _out(report.format_add_plan(plan))
@@ -171,7 +176,7 @@ def cmd_migrate(ctx: _Context) -> int:
     try:
         rows = migrate.read_migration_rows(args.csv_file)
     except (OSError, UnicodeError, ValueError) as error:
-        _err("Cannot read %s: %s" % (args.csv_file, error))
+        _err("[%s] Cannot read %s: %s" % (getattr(error, "code", "MIG-E01"), args.csv_file, error))
         return EXIT_INVALID_INPUT
     plan = migrate.plan_migrate(rows, read_snapshot(ctx.table))
     _out(report.format_migrate_plan(plan))
@@ -207,7 +212,7 @@ def _find_backup(backups, table_name: str, name: str):
     for info in backups:
         if info.blob_name in (name, "%s/%s" % (table_name, name)):
             return info
-    raise BackupError("No backup named %r (use 'backups list' to see the available ones)" % name)
+    raise BackupError("No backup named %r (use 'backups list' to see the available ones)" % name, "RST-E01")
 
 
 def cmd_restore(ctx: _Context) -> int:
@@ -288,9 +293,9 @@ def main(argv: Optional[list[str]] = None, environ=os.environ,
     except ConfigError as error:
         _err("Configuration error: %s" % error)
     except BackupIntegrityError as error:
-        _err("Backup integrity check failed, nothing was written: %s" % error)
+        _err("%sBackup integrity check failed, nothing was written: %s" % (_code_prefix(error), error))
     except BackupError as error:
-        _err("Backup error: %s" % error)
+        _err("%sBackup error: %s" % (_code_prefix(error), error))
     except cache.CacheRefreshError as error:
         _err(str(error))
     except KeyboardInterrupt:

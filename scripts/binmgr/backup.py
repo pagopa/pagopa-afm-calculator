@@ -27,7 +27,14 @@ _TS_FORMAT = "%Y%m%dT%H%M%SZ"
 
 
 class BackupError(Exception):
-    """A backup could not be created, found or read."""
+    """A backup could not be created, found or read.
+
+    ``code`` (e.g. ``RST-E03``) is set for the failures that are checks of ``restore``.
+    """
+
+    def __init__(self, message: str, code: Optional[str] = None):
+        super().__init__(message)
+        self.code = code
 
 
 class BackupIntegrityError(BackupError):
@@ -69,17 +76,17 @@ def parse_rows(data: bytes) -> list[dict]:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
-        raise BackupError("Backup is not valid UTF-8: %s" % error)
+        raise BackupError("Backup is not valid UTF-8: %s" % error, "RST-E03")
     reader = csv.DictReader(io.StringIO(text, newline=""))
     if not reader.fieldnames or any(key not in reader.fieldnames for key in KEY_COLUMNS):
-        raise BackupError("Backup header must contain PartitionKey and RowKey")
+        raise BackupError("Backup header must contain PartitionKey and RowKey", "RST-E03")
     rows, seen = [], set()
     for line in reader:
         row = normalize_entity({name: (value if value is not None else "") for name, value in line.items() if name})
         key = entity_key(row)
         if key in seen:
             # Azure never produces duplicate keys, so the file was altered: refuse it.
-            raise BackupError("Duplicate (PartitionKey, RowKey) in backup: %r" % (key,))
+            raise BackupError("Duplicate (PartitionKey, RowKey) in backup: %r" % (key,), "RST-E03")
         seen.add(key)
         rows.append(row)
     return rows
@@ -197,16 +204,18 @@ def download_backup(container_client, info: BackupInfo) -> tuple[list[dict], lis
     try:
         data = container_client.download_blob(info.blob_name).readall()
     except Exception as error:
-        raise BackupError("Cannot download %s: %s" % (info.blob_name, error))
+        raise BackupError("Cannot download %s: %s" % (info.blob_name, error), "RST-E03")
     findings: list[Finding] = []
     if info.sha256 is not None and hashlib.sha256(data).hexdigest() != info.sha256:
-        raise BackupIntegrityError("sha256 mismatch for %s: the file was modified or corrupted" % info.blob_name)
+        raise BackupIntegrityError(
+            "sha256 mismatch for %s: the file was modified or corrupted" % info.blob_name, "RST-E02")
     rows = parse_rows(data)
     if info.row_count is not None and len(rows) != info.row_count:
         raise BackupIntegrityError(
-            "row count mismatch for %s: file has %d rows, metadata says %d" % (info.blob_name, len(rows), info.row_count))
+            "row count mismatch for %s: file has %d rows, metadata says %d" % (info.blob_name, len(rows), info.row_count),
+            "RST-E02")
     if info.sha256 is None or info.row_count is None:
-        findings.append(Finding("warning", None, "Backup has no integrity metadata (sha256/row_count): check skipped"))
+        findings.append(Finding("warning", None, "Backup has no integrity metadata (sha256/row_count): check skipped", "RST-W02"))
     return rows, findings
 
 

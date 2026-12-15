@@ -10,11 +10,15 @@ def test_pad_low_and_high():
     assert model.pad_high("4023") == "4023" + "9" * 15
 
 
-def test_significant_digits():
-    assert model.significant_digits_low("4018202080000000000") == 9
-    assert model.significant_digits_low("4023610000000000000") == 6
-    assert model.significant_digits_high("4023609999999999999") == 6
-    assert model.significant_digits_high("9999999999999999999") == 0
+def test_columns_more_precise_than_bin():
+    more_precise = model.columns_more_precise_than_bin
+    assert more_precise("402360", "4023600000000000000", "4023609999999999999") == []
+    assert more_precise("370249", "3702490000000000000", "3702499999999999999") == []   # BIN ends with 0 / 9
+    assert more_precise("370000", "3700000000000000000", "3702459999999999999") == []   # wider than the BIN
+    assert more_precise("401820", "4018202080000000000", "4018202089999999999") == ["LOW_RANGE", "HIGH_RANGE"]
+    assert more_precise("401820", "4018200000000000000", "4018209999999999990") == ["HIGH_RANGE"]
+    assert more_precise("40182021", "4018202100000000000", "4018202199999999999") == []  # 8-digit BIN: 8 digits are fine
+    assert more_precise("40182021", "4018202108000000000", "4018202199999999999") == ["LOW_RANGE"]
 
 
 def test_normalize_entity_keeps_empty_keys_and_fills_schema_columns():
