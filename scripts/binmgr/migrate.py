@@ -139,11 +139,12 @@ def plan_migrate(rows: Sequence[dict], current: Sequence[dict]) -> MigratePlan:
 
 
 def apply_migrate(table_client, container_client, table_name: str, plan: MigratePlan,
-                  label: str = "", announce: Optional[Callable[[str], None]] = None) -> list[Finding]:
+                  label: str = "", announce: Optional[Callable[[str], None]] = None,
+                  source_file: str = "") -> list[Finding]:
     """Upload the backup (raises ``BackupError`` before any write if it fails), then update."""
     if plan.is_noop:
         return []
-    info = create_backup(table_client, container_client, table_name, "migrate", label)
+    info = create_backup(table_client, container_client, table_name, "migrate", label, source_file=source_file)
     if announce:
         announce("Backup uploaded: %s" % info.blob_name)
 

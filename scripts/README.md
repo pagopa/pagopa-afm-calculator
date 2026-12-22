@@ -426,8 +426,9 @@ range più precisi del BIN) e il restore deve poterle riportare esattamente com'
 - **Operazione**: `add`, `add-update`, `migrate`, `manual`, `pre-restore`.
 - **Formato**: CSV UTF-8 con tutte le colonne come stringhe, righe ordinate per chiave (stesso contenuto = stesso file).
   Una tabella vuota produce un backup valido con la sola intestazione.
-- **Metadati** del blob: operazione, **etichetta** (`--label`), numero di righe, sha256 del file, utente, versione dello strumento,
-  tabella di origine, data di creazione. Servono a `backups list` e al controllo di integrità del restore.
+- **Metadati** del blob: operazione, **etichetta** (`--label`), nome del file sorgente (`source_file`, automaticamente per `add` e `migrate`),
+  numero di righe, sha256 del file, utente, versione dello strumento, tabella di origine, data di creazione.
+  Sono consultabili con `backups list` e servono al controllo di integrità del restore.
 
 Suggerimento: dai sempre una `--label` parlante (`"Aggiunta BIN Unicredit"`): è ciò che ti aiuterà a scegliere il backup giusto tra qualche mese.
 

@@ -51,6 +51,7 @@ class BackupInfo:
     sha256: Optional[str] = None
     created_by: Optional[str] = None
     source_table: Optional[str] = None
+    source_file: str = ""
 
 
 # --------------------------------------------------------------------------- CSV format
@@ -116,7 +117,8 @@ def _current_user() -> str:
 
 
 def create_backup(table_client, container_client, table_name: str, operation: str,
-                  label: str = "", now: Optional[datetime] = None) -> BackupInfo:
+                  label: str = "", now: Optional[datetime] = None,
+                  source_file: str = "") -> BackupInfo:
     """Snapshot the table and upload it. Raises ``BackupError`` on ANY failure.
 
     Callers must treat an exception as "do not write to the table": a write without a
@@ -145,12 +147,14 @@ def create_backup(table_client, container_client, table_name: str, operation: st
             # An empty metadata value is not guaranteed to be accepted by the Blob service:
             # when there is no label the key is simply omitted (listing defaults it to "").
             metadata["label"] = quote(label, safe="")
+        if source_file:
+            metadata["source_file"] = quote(source_file, safe="")
         container_client.upload_blob(name, data, metadata=metadata, overwrite=False)
     except BackupError:
         raise
     except Exception as error:
         raise BackupError("Backup failed: %s" % error)
-    return BackupInfo(name, created, operation, label, len(rows), digest, user, table_name)
+    return BackupInfo(name, created, operation, label, len(rows), digest, user, table_name, source_file)
 
 
 # --------------------------------------------------------------------------- list
@@ -170,6 +174,7 @@ def _info_from_blob(blob) -> Optional[BackupInfo]:
         sha256=meta.get("sha256"),
         created_by=unquote(meta["created_by"]) if "created_by" in meta else None,
         source_table=meta.get("source_table"),
+        source_file=unquote(meta.get("source_file", "")),
     )
 
 

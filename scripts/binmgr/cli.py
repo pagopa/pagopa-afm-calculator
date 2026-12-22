@@ -167,7 +167,8 @@ def cmd_add(ctx: _Context) -> int:
     stop = _confirm(ctx, "insert %d row(s)%s" % (len(plan.to_insert), " and delete %d row(s)" % len(plan.to_delete) if plan.to_delete else ""))
     if stop is not None:
         return stop
-    findings = add.apply_add(ctx.table, ctx.container, ctx.table_name, plan, args.update, args.label, announce=_out)
+    findings = add.apply_add(ctx.table, ctx.container, ctx.table_name, plan, args.update, args.label,
+                             source_file=os.path.basename(args.excel_file), announce=_out)
     return _print_outcome(findings)
 
 
@@ -192,7 +193,9 @@ def cmd_migrate(ctx: _Context) -> int:
     stop = _confirm(ctx, "update the ABI of %d row(s)" % len(plan.updates))
     if stop is not None:
         return stop
-    return _print_outcome(migrate.apply_migrate(ctx.table, ctx.container, ctx.table_name, plan, args.label, announce=_out))
+    return _print_outcome(migrate.apply_migrate(
+        ctx.table, ctx.container, ctx.table_name, plan, args.label,
+        source_file=os.path.basename(args.csv_file), announce=_out))
 
 
 def cmd_backup(ctx: _Context) -> int:

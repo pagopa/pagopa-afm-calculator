@@ -112,12 +112,17 @@ def test_numeric_excel_cells_report_their_code(tmp_path, capsys):
     assert "[ADD-E03]" in capsys.readouterr().err
 
 
-def test_add_happy_path_backs_up_then_inserts(tmp_path):
+def test_add_happy_path_backs_up_then_inserts(tmp_path, capsys):
     env = Env([ent("500000")])
-    code = env.run("add", "--env", "prod", "--excel-file", excel(tmp_path, [good_row()]), "--label", "Unicredit")
+    excel_path = excel(tmp_path, [good_row()])
+    code = env.run("add", "--env", "prod", "--excel-file", excel_path, "--label", "Unicredit")
     assert code == 0 and ("402360", "402360") in env.table.rows
     (info,) = backup.list_backups(env.container, TABLE)
     assert info.operation == "add" and info.label == "Unicredit" and info.row_count == 1
+    assert env.container.blobs[info.blob_name][1]["source_file"] == "in.xlsx"
+    assert env.run("backups", "list", "--env", "prod") == 0
+    output = capsys.readouterr().out
+    assert "Source file" in output and "in.xlsx" in output
     assert "stprod" in env.prompts[0] and "prod" in env.prompts[0].lower()
 
 
@@ -146,7 +151,9 @@ def test_migrate_end_to_end(tmp_path):
     env = Env([ent("402360")])
     assert env.run("migrate", "--env", "prod", str(csv_path), "--yes") == 0
     assert env.table.rows[("402360", "402360")]["ABI"] == "07601"
-    assert backup.list_backups(env.container, TABLE)[0].operation == "migrate"
+    info = backup.list_backups(env.container, TABLE)[0]
+    assert info.operation == "migrate"
+    assert env.container.blobs[info.blob_name][1]["source_file"] == "m.csv"
 
 
 def test_migrate_bad_csv_exits_2(tmp_path):

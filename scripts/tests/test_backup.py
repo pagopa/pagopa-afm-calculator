@@ -56,14 +56,18 @@ def test_create_backup_stores_metadata_and_label_round_trips():
     table = FakeTableClient([entity("a", "1"), entity("b", "1")])
     container = FakeContainerClient()
     label = 'Unicredit è ; "x"'
-    info = backup.create_backup(table, container, TABLE, "add", label, now=utc(2026, 12, 9, 10, 0, 0))
+    source_file = "tabella è.xlsx"
+    info = backup.create_backup(table, container, TABLE, "add", label, now=utc(2026, 12, 9, 10, 0, 0),
+                                source_file=source_file)
     assert info.row_count == 2 and info.operation == "add"
     metadata = container.blobs[info.blob_name][1]
     assert metadata["row_count"] == "2" and metadata["operation"] == "add"
+    assert metadata["source_file"] == "tabella%20%C3%A8.xlsx"
     assert len(metadata["sha256"]) == 64 and "created_by" in metadata
     listed = backup.list_backups(container, TABLE)
     assert [b.label for b in listed] == [label]
     assert listed[0].row_count == 2 and listed[0].source_table == TABLE
+    assert listed[0].source_file == source_file
 
 
 def test_create_backup_of_empty_table_works():
@@ -149,11 +153,13 @@ def test_parse_when():
         backup.parse_when("yesterday")
 
 
-def test_no_label_means_no_label_metadata_key():
+def test_missing_optional_metadata_is_omitted():
     container = FakeContainerClient()
     info = backup.create_backup(FakeTableClient([entity("a", "1")]), container, TABLE, "manual")
     assert "label" not in container.blobs[info.blob_name][1]
+    assert "source_file" not in container.blobs[info.blob_name][1]
     assert backup.list_backups(container, TABLE)[0].label == ""
+    assert backup.list_backups(container, TABLE)[0].source_file == ""
 
 
 def test_backup_still_works_when_the_os_user_cannot_be_determined(monkeypatch):

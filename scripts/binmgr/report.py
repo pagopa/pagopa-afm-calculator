@@ -97,11 +97,13 @@ def format_restore_diff(diff, info, findings: Sequence[Finding] = ()) -> str:
 def format_backups(backups) -> str:
     if not backups:
         return "No backups found."
-    header = "%-20s %-20s %-11s %6s  %-30s %s" % ("UTC", "Local", "Operation", "Rows", "Label", "Blob name")
+    header = "%-20s %-20s %-11s %6s  %-30s %-30s %s" % (
+        "UTC", "Local", "Operation", "Rows", "Label", "Source file", "Blob name")
     lines = [header]
     for b in backups:
-        lines.append("%-20s %-20s %-11s %6s  %-30s %s" % (
+        lines.append("%-20s %-20s %-11s %6s  %-30s %-30s %s" % (
             b.created_utc.strftime("%Y-%m-%d %H:%M:%S"),
             b.created_utc.astimezone().strftime("%Y-%m-%d %H:%M:%S"),
-            b.operation, "-" if b.row_count is None else b.row_count, b.label[:30], b.blob_name))
+            b.operation, "-" if b.row_count is None else b.row_count, b.label[:30],
+            b.source_file[:30] or "-", b.blob_name))
     return "\n".join(lines)

@@ -203,7 +203,8 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
 
 
 def apply_add(table_client, container_client, table_name: str, plan: AddPlan,
-              update: bool, label: str = "", announce: Optional[Callable[[str], None]] = None) -> list[Finding]:
+              update: bool, label: str = "", announce: Optional[Callable[[str], None]] = None,
+              source_file: str = "") -> list[Finding]:
     """Upload the backup, then delete (``update``) and insert. Returns the outcome messages.
 
     ``create_backup`` raises ``BackupError`` on failure: nothing has been written then.
@@ -212,7 +213,8 @@ def apply_add(table_client, container_client, table_name: str, plan: AddPlan,
     """
     if plan.is_noop:
         return []
-    info = create_backup(table_client, container_client, table_name, "add-update" if update else "add", label)
+    info = create_backup(table_client, container_client, table_name, "add-update" if update else "add", label,
+                         source_file=source_file)
     if announce:
         announce("Backup uploaded: %s" % info.blob_name)  # the operator's way back if something fails later
 
