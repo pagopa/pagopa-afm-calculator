@@ -37,8 +37,10 @@ _CHECKS = (
     Check("ADD-E11", True, "LOW_RANGE or HIGH_RANGE has more significant digits than the BIN is long"),
     Check("ADD-E12", True, "The BIN is already inside an existing range (table or earlier row of the file)"),
     Check("ADD-E13", True, "A row with the same key (PartitionKey and RowKey equal to the BIN) already exists"),
+    Check("ADD-E14", True, "BIN is empty on a row that has an ABI or a range"),
     Check("ADD-W01", False, "PRODUCT_CATEGORY is not one of P, C, D, R"),
     Check("ADD-W02", False, "The range of a new row overlaps rows of other ABIs"),
+    Check("ADD-W03", False, "--update deletes rows of the table that have an empty BIN (PartitionKey)"),
 )
 
 _MIGRATE = (

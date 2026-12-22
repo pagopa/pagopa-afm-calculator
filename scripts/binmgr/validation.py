@@ -1,8 +1,8 @@
 """Pure syntactic checks on the rows read from the ``add`` input file.
 
 Row numbers are ``index + 2`` so they match the line in Excel (header is line 1). Every finding
-carries the code of ``checks.py``. Rows whose ``BIN`` is blank are ignored, like the legacy
-script did, without shifting the row numbers.
+carries the code of ``checks.py``. Rows whose ``BIN`` is blank are skipped by the value checks
+without shifting the row numbers; ``check_bin_columns`` rejects the ones that carry data.
 """
 from collections.abc import Iterable, Sequence
 from typing import Optional
@@ -36,13 +36,19 @@ def require_columns(columns: Iterable[str], required: Sequence[str], code: str =
 
 
 def check_bin_columns(rows: Sequence[dict]) -> list[Finding]:
-    """BIN: digits only and at most 8 of them. ABI: not empty."""
+    """BIN: digits only and at most 8 of them. ABI: not empty. No BIN on a row with data."""
     findings: list[Finding] = []
     for index, row in enumerate(rows):
         bin_ = _text(row, "BIN")
-        if not bin_:
-            continue
         line = index + 2
+        if not bin_:
+            # A blank spreadsheet line is fine; a line with data and no BIN is not. Its ABI would
+            # still count for --update, deleting every row of that ABI without inserting anything.
+            filled = [column for column in ("ABI", "LOW_RANGE", "HIGH_RANGE") if _text(row, column)]
+            if filled:
+                findings.append(Finding(
+                    "error", line, "BIN is empty but %s is filled" % ", ".join(filled), "ADD-E14"))
+            continue
         if not _is_digits(bin_):
             findings.append(Finding("error", line, "BIN %r is not a plain digit string" % bin_, "ADD-E04"))
         elif len(bin_) > MAX_BIN_LENGTH:

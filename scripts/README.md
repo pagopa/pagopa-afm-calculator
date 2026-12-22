@@ -220,7 +220,8 @@ Se il file è valido, per ogni riga:
 - vengono sempre scritte tutte le colonne; `PRODUCT_TYPE` e `PRODUCT_CODE` sono `""` se non presenti nel file.
 
 Con `--update`, prima degli inserimenti vengono eliminate **tutte le righe degli ABI presenti nel file**. Se una
-cancellazione fallisce, il comando si ferma **prima di inserire qualsiasi riga**. I controlli contro la tabella (`ADD-E12`, `ADD-E13`)
+cancellazione fallisce, il comando si ferma **prima di inserire qualsiasi riga**. Se tra le righe da eliminare ce ne sono con `BIN`
+vuoto compare l'avviso `ADD-W03`. `migrate` non ha l'opzione `--update` e non cancella mai righe. I controlli contro la tabella (`ADD-E12`, `ADD-E13`)
 tengono conto delle righe che stanno per essere cancellate.
 
 ### `migrate`
@@ -304,7 +305,7 @@ Nel piano ogni messaggio ha il formato `ERROR [ADD-E08] row 3: ...` oppure `WARN
 #### 🛑 Controlli bloccanti
 
 **Se uno solo fallisce, l'intero file viene rifiutato** (exit 2, nessun backup, nessuna scrittura, anche con `--dry-run`).
-Le righe con `BIN` vuoto sono ignorate.
+Le righe completamente vuote sono ignorate; una riga con `BIN` vuoto ma con altri dati blocca il file (`ADD-E14`).
 
 | Codice | Controllo | Esempio non valido |
 |---|---|---|
@@ -321,6 +322,7 @@ Le righe con `BIN` vuoto sono ignorate.
 | `ADD-E11` | Il range ha **più cifre significative della lunghezza del BIN**: dopo le prime `len(BIN)` cifre `LOW_RANGE` può avere solo `0` e `HIGH_RANGE` solo `9` (vedi sotto) | BIN `401820` con `LOW_RANGE 4018202080000000000` |
 | `ADD-E12` | Il BIN (esteso a 19 cifre con zeri) è **già compreso in un range esistente**: nella tabella oppure in una riga precedente dello stesso file. Il messaggio indica l'ABI proprietario o la riga del file. Se il proprietario ha **lo stesso ABI** della riga (il PSP che si sovrappone a se stesso: tipico di una revisione della sua lista) il messaggio suggerisce `--update`, che sostituisce tutte le righe di quell'ABI | BIN già presente nella tabella; stesso BIN due volte nel file |
 | `ADD-E13` | Esiste già una riga con la **stessa chiave** (`PartitionKey` e `RowKey` uguali al BIN) | BIN già in tabella con un range che non lo contiene |
+| `ADD-E14` | `BIN` vuoto su una riga che ha `ABI`, `LOW_RANGE` o `HIGH_RANGE` valorizzati (con `--update` quell'ABI verrebbe cancellato senza inserire nulla al suo posto) | riga con `ABI` = `22222` e `BIN` vuoto |
 
 **Come funziona `ADD-E11`.** afm-calculator conosce solo le prime cifre della carta (pari alla lunghezza del BIN) e completa
 il resto con zeri; un range più preciso del BIN non potrebbe mai corrispondere. Il controllo guarda cosa c'è **dopo** la posizione
@@ -340,6 +342,7 @@ verrebbero scartati a torto i BIN che finiscono con `0` o `9`.
 |---|---|---|
 | `ADD-W01` | `PRODUCT_CATEGORY` (dopo il taglio al trattino) diverso da `P`, `C`, `D`, `R`, oppure vuoto | il valore viene salvato così com'è (vuoto = `""`), ma nella tabella di produzione la categoria è quasi sempre una di queste lettere. Esempio: `DEBIT` finirebbe in tabella come `DEBIT` e non come `D` |
 | `ADD-W02` | Il BIN è libero ma il range della nuova riga si sovrappone a righe esistenti di altri ABI | la riga **viene inserita**; l'avviso riporta gli ABI coinvolti. Se per uno stesso BIN esistono ABI diversi il calculator scarta il risultato: verificare prima di confermare |
+| `ADD-W03` | `--update` sta per cancellare righe della tabella con `BIN` (`PartitionKey`) vuoto | l'avviso riporta quante sono e le prime 5 `RowKey`; un file non può ricrearle, quindi controllare prima di confermare (restano nel backup) |
 
 #### Esempio di piano con errori
 
@@ -524,6 +527,7 @@ Cambiamenti di comportamento da conoscere:
 | `Backup failed: ...` | Il backup non è stato caricato e non è stato scritto nulla: verificare credenziali e permessi sul container |
 | Exit 2 con `ADD-E12` (`is already inside an existing range`) | Esiste già un range che contiene il BIN (nella tabella o in una riga precedente del file); il messaggio indica l'ABI proprietario o la riga. Se l'ABI proprietario è lo stesso del file, usare `--update` (sostituisce tutte le righe di quell'ABI); se è un altro ABI, correggere il file: `--update` non aiuta |
 | Exit 2 con `ADD-E13` (`a row with this key already exists`) | Esiste già una riga con `PartitionKey` e `RowKey` uguali al BIN: togliere il BIN dal file o usare `--update` |
+| Exit 2 con `ADD-E14` (`BIN is empty but ... is filled`) | Una riga ha dati ma non il BIN: inserire il BIN oppure svuotare del tutto la riga |
 | Restore: `sha256 mismatch` / `row count mismatch` | Il file del backup non è quello originale: scegliere un altro backup |
 | `Environment variable AFM_CALCULATOR_SUBSCRIPTION_KEY is not set` | `cache-refresh` richiede la subscription key di API Management: impostarla nella shell (vedi [Credenziali](#credenziali-e-ambienti)) |
 | `Cache refresh failed: HTTP 401/403` | Subscription key errata, scaduta o di un altro ambiente |

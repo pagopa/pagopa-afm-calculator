@@ -134,6 +134,13 @@ def plan_add(rows: Sequence[dict], current: Sequence[dict], update: bool = False
         plan.abis_replaced = sorted({_clean(r, "ABI") for r in rows if _clean(r, "ABI")})
         replaced = set(plan.abis_replaced)
         plan.to_delete = [e for e in working if str(e.get("ABI", "")).strip() in replaced]
+        # Rows without a BIN can't be recreated from a file: the operator must see they are going.
+        orphans = [e for e in plan.to_delete if not str(e.get("PartitionKey", "")).strip()]
+        if orphans:
+            examples = ", ".join("%s (ABI %s)" % (e.get("RowKey", ""), e.get("ABI", "")) for e in orphans[:5])
+            plan.findings.append(Finding(
+                "warning", None, "--update deletes %d row(s) with an empty BIN (PartitionKey). RowKey: %s%s"
+                % (len(orphans), examples, ", ..." if len(orphans) > 5 else ""), "ADD-W03"))
         working = [e for e in working if str(e.get("ABI", "")).strip() not in replaced]
 
     existing_keys = {entity_key(e) for e in working}

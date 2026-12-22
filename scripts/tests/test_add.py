@@ -186,7 +186,7 @@ def test_overlap_with_other_rows_is_a_warning_and_the_row_is_inserted():
 
 
 def test_blank_bin_rows_are_ignored_and_header_only_is_noop():
-    assert add.plan_add([file_row("", low="", high="")], []).is_noop
+    assert add.plan_add([file_row("", abi="", low="", high="")], []).is_noop
     assert add.plan_add([], []).is_noop
 
 
@@ -352,3 +352,34 @@ def test_e12_suggests_update_only_when_every_owner_has_the_same_abi_as_the_row()
     assert "--update" not in mixed.findings[0].message
     twice = add.plan_add([file_row("402360"), file_row("402360")], [])
     assert "--update" not in twice.findings[0].message  # the overlap is inside the file: update would not help
+
+
+@pytest.mark.parametrize("filled", [{"abi": "22222"}, {"low": "4023600000000000000"}, {"high": "4023609999999999999"}])
+def test_row_with_data_but_no_bin_blocks_the_file(filled):
+    row = file_row("", **{"abi": "", "low": "", "high": "", **filled})
+    plan = add.plan_add([file_row("402360"), row], [])
+    (finding,) = [f for f in plan.findings if f.level == "error"]
+    assert finding.code == "ADD-E14" and finding.row == 3 and plan.to_insert == []
+
+
+def test_update_never_deletes_the_abi_of_a_row_without_bin():
+    current = [existing("600000", "22222", "600000", "600000")]
+    plan = add.plan_add([file_row("402360"), file_row("", abi="22222", low="", high="")], current, update=True)
+    assert codes(plan) == ["ADD-E14"] and plan.to_delete == []
+
+
+def test_update_warns_about_deleted_rows_that_have_no_bin():
+    current = [existing("402361", "07601", "402361", "402361"),
+               existing("", "07601", "500000", "500000", rk="orphan")]
+    current[1]["PartitionKey"] = ""
+    plan = add.plan_add([file_row("402360")], current, update=True)
+    (finding,) = [f for f in plan.findings if f.code == "ADD-W03"]
+    assert finding.level == "warning" and "1 row(s)" in finding.message and "orphan (ABI 07601)" in finding.message
+    assert len(plan.to_delete) == 2 and not plan.has_errors
+
+
+def test_no_w03_without_update_or_for_other_abis():
+    orphan = existing("", "99999", "500000", "500000", rk="orphan")
+    orphan["PartitionKey"] = ""
+    assert "ADD-W03" not in warning_codes(add.plan_add([file_row("402360")], [orphan], update=True))
+    assert "ADD-W03" not in warning_codes(add.plan_add([file_row("402360")], [dict(orphan, ABI="07601")]))
