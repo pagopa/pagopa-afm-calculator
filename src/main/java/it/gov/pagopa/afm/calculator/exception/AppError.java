@@ -10,6 +10,10 @@ public enum AppError {
             HttpStatus.UNPROCESSABLE_ENTITY,
             "Issuers BIN with different ABI values found",
             "Found ABI with different value for BIN %s"),
+    ISSUER_RANGE_TABLE_CONFIGURATION_ERROR(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            "Issuer range table configuration error",
+            "Could not deserialize issuer range table row %s"),
     INTERNAL_SERVER_ERROR(
             HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", "Something was wrong"), 
     PAYMENT_METHOD_NOT_FOUND(
