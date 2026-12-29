@@ -100,7 +100,7 @@ microservice-chart:
     POSTE_PAY_CHANNEL_IDS: '17103880000_02'
     ID_PSP_POSTE: 'BPPIITRRZZZ'
     AMEX_ABI: 'AMREX'
-    PSP_BLACKLIST: ''
+    PSP_BLACKLIST: 'ABI36081'
     JAVA_OPTS: "-XX:-UseBASE64Intrinsics"
     OTEL_SERVICE_NAME: "pagopa-afm-calculator"
     OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=dev"
