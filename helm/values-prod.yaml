@@ -4,7 +4,7 @@ microservice-chart:
   fullnameOverride: ""
   image:
     repository: ghcr.io/pagopa/pagopa-afm-calculator
-    tag: "2.15.2"
+    tag: "2.15.5"
     pullPolicy: Always
   livenessProbe:
     httpGet:
@@ -71,14 +71,14 @@ microservice-chart:
     cooldownPeriod: 60 # seconds
     triggers:
       - type: cpu
+        metricType: Utilization # Allowed types are 'Utilization' or 'AverageValue'
         metadata:
           # Required
-          type: Utilization # Allowed types are 'Utilization' or 'AverageValue'
           value: "80"
       - type: memory
+        metricType: Utilization # Allowed types are 'Utilization' or 'AverageValue'
         metadata:
           # Required
-          type: Utilization # Allowed types are 'Utilization' or 'AverageValue'
           value: "80"
   fileConfig: {}
   envConfig:
@@ -95,12 +95,12 @@ microservice-chart:
     ISSUER_RANGE_TABLE: 'pagopapweuafmsaissuerrangetable'
     AMOUNT_THRESHOLD: '0'
     # TODO: Remove this on PROD activation (31 dic 2026) https://pagopa.atlassian.net/browse/PAGOPA-3595
-    ALL_CCP_NEW_FILTER_ENABLED: 'false'
-    POSTE_CHANNEL_IDS: ''
-    POSTE_PAY_CHANNEL_IDS: ''
+    ALL_CCP_NEW_FILTER_ENABLED: 'true'
+    POSTE_CHANNEL_IDS: '97103880585_03,97103880585_04,97103880585_06,97103880585_07,97103880585_07_ONUS,97103880585_21,97103880585_25,97103880585_26'
+    POSTE_PAY_CHANNEL_IDS: '97103880585_37,97103880585_37_ONUS,97103880585_35,97103880585_31,97103880585_36,97103880585_38'
     ID_PSP_POSTE: 'BPPIITRRXXX'
     AMEX_ABI: 'AMREX'
-    PSP_BLACKLIST: ''
+    PSP_BLACKLIST: 'PPAYITR1XXX'
     JAVA_OPTS: "-XX:-UseBASE64Intrinsics"
     OTEL_SERVICE_NAME: "pagopa-afm-calculator"
     OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
@@ -147,7 +147,7 @@ microservice-chart:
       weightPercent: 0
     image:
       repository: ghcr.io/pagopa/pagopa-afm-calculator
-      tag: "2.14.2"
+      tag: "2.15.3"
       pullPolicy: Always
     envConfig: {}
     envSecret: {}
