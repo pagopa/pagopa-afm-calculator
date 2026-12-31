@@ -1,27 +1,31 @@
 import pandas as pd
 import logging
+import os
+import argparse
 from datetime import datetime
 from azure.data.tables import TableClient
 from azure.core.exceptions import HttpResponseError
 
 # Configurazione del logging per il nostro script
-logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+logging.basicConfig(level=logging.INFO, format='%(asctime)s.%(msecs)03d %(levelname)s: %(message)s',
+                    datefmt='%Y-%m-%dT%H:%M:%S')
 
 # Silenziare i log di rete interni di Azure
 logging.getLogger('azure').setLevel(logging.WARNING)
 logging.getLogger('urllib3').setLevel(logging.WARNING)
 
 # --- CONFIGURAZIONI AZURE ---
-CONNECTION_STRING = "secret"
-TABLE_NAME = "pagopadweuafmsaissuerrangetable"
-EXCEL_FILE_PATH = "input_file.xlsx"
+CONNECTION_STRING = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
+RANGE_LENGTH = 19
+DEFAULT_TABLE_NAME = "pagopauweuafmsaissuerrangetable"
+DEFAULT_EXCEL_FILE_PATH = "input_file.xlsx"
 
-def backup_table_to_csv(table_client):
+def backup_table_to_csv(table_client, table_name):
     """
     Scarica tutte le entità dalla tabella Azure e le salva in un file CSV in locale.
     """
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_file_path = f"backup_{TABLE_NAME}_{timestamp}.csv"
+    backup_file_path = f"backup_{table_name}_{timestamp}.csv"
 
     logging.info("Inizio creazione del backup locale della tabella...")
 
@@ -45,27 +49,59 @@ def backup_table_to_csv(table_client):
         logging.error(f"Errore critico durante il backup della tabella: {e}")
         return False
 
-def process_and_insert_data():
+def process_and_insert_data(table_name, excel_file_path, update=False):
+    if not CONNECTION_STRING:
+        logging.error("La variabile d'ambiente AZURE_STORAGE_CONNECTION_STRING non è impostata.")
+        return
+
     # 1. Inizializza il TableClient
     try:
-        table_client = TableClient.from_connection_string(conn_str=CONNECTION_STRING, table_name=TABLE_NAME)
+        table_client = TableClient.from_connection_string(conn_str=CONNECTION_STRING, table_name=table_name)
     except Exception as e:
         logging.error(f"Errore durante la connessione ad Azure Table Storage: {e}")
         return
 
     # 1.5 Esegui il Backup prima di fare qualsiasi modifica
-    backup_success = backup_table_to_csv(table_client)
+    backup_success = backup_table_to_csv(table_client, table_name)
     if not backup_success:
         logging.error("Interruzione del processo: Impossibile procedere senza un backup valido.")
         return # Blocchiamo l'esecuzione se il backup fallisce
 
+    
     # 2. Leggi il file Excel
     try:
-        df = pd.read_excel(EXCEL_FILE_PATH, dtype=str) # Leggiamo tutto come stringa
+        df = pd.read_excel(excel_file_path, dtype=str) # Leggiamo tutto come stringa
         df.fillna('', inplace=True) # Sostituiamo i NaN con stringhe vuote
     except Exception as e:
         logging.error(f"Errore durante la lettura del file Excel: {e}")
         return
+
+    # 2.2 Valida la lunghezza dei range: se anche una sola riga supera 19 caratteri si interrompe tutto
+    invalid_rows = False
+    for index, row in df.iterrows():
+        for column in ('LOW_RANGE', 'HIGH_RANGE'):
+            value = str(row[column]).strip()
+            if len(value) > RANGE_LENGTH:
+                logging.error(f"Row {index+2} - {column} '{value}' supera i {RANGE_LENGTH} caratteri ({len(value)}).")
+                invalid_rows = True
+    if invalid_rows:
+        logging.error("Interruzione del processo: il file contiene range non validi. Nessuna modifica effettuata.")
+        return
+
+    # 2.5 Con --update: elimina dalla tabella tutti i record degli ABI presenti nel file
+    if update:
+        distinct_abis = sorted({str(a).strip() for a in df['ABI'] if str(a).strip()})
+        logging.info(f"Modalità update: eliminazione dei record per {len(distinct_abis)} ABI distinti.")
+        for abi in distinct_abis:
+            try:
+                to_delete = list(table_client.query_entities(query_filter="ABI eq @abi", parameters={"abi": abi}))
+                for entity in to_delete:
+                    table_client.delete_entity(partition_key=entity['PartitionKey'], row_key=entity['RowKey'])
+                logging.info(f"ABI {abi}: eliminati {len(to_delete)} record.")
+            except HttpResponseError as e:
+                logging.error(f"Errore durante l'eliminazione dei record per l'ABI {abi}: {e.message}")
+                logging.error("Interruzione del processo per evitare uno stato inconsistente.")
+                return
 
     # 3. Itera su ogni riga del DataFrame
     for index, row in df.iterrows():
@@ -87,7 +123,8 @@ def process_and_insert_data():
 
             if len(results) > 0:
                 # Il risultato della query non è vuoto -> skip e logga un warning
-                logging.warning(f"Row {index+2} - BIN {original_bin} (padded: {padded_bin}) saltato: è già compreso in un range esistente nella tabella.")
+                existing_abis = sorted({str(r.get('ABI', '')) for r in results})
+                logging.warning(f"Row {index+2} - BIN {original_bin} (padded: {padded_bin}) saltato: è già compreso in un range esistente nella tabella (ABI esistente: {', '.join(existing_abis)}).")
                 continue
 
         except HttpResponseError as e:
@@ -127,4 +164,12 @@ def process_and_insert_data():
                 logging.error(f"Errore durante l'inserimento per il BIN {original_bin}: {e.message}")
 
 if __name__ == "__main__":
-    process_and_insert_data()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--update", action="store_true",
+                        help="Sostituisce i record esistenti: elimina prima tutti i record con gli ABI presenti nel file")
+    parser.add_argument("--table-name", default=DEFAULT_TABLE_NAME,
+                        help=f"Nome della tabella Azure (default: {DEFAULT_TABLE_NAME})")
+    parser.add_argument("--excel-file", default=DEFAULT_EXCEL_FILE_PATH,
+                        help=f"Percorso del file Excel di input (default: {DEFAULT_EXCEL_FILE_PATH})")
+    args = parser.parse_args()
+    process_and_insert_data(args.table_name, args.excel_file, update=args.update)
